@@ -75,6 +75,8 @@ class Workhorse extends \Common
             $log[] = "Finish $action in context " . $this->module;
         } catch (\Exception $e) {
             $error = $e->getMessage();
+        } finally {
+            \Core_Db_Adapter_Pdo_Mysql::rollbackActive();
         }
         $job->sendStatus(100, 100);
 
