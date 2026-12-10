@@ -153,6 +153,7 @@ class Db
                         $db = $this->establishConnection(
                             $module_config->database,
                         );
+                        $this->declareDependentDatabase($db, $module_config, $reg);
                         $reg->set($k_module, $db);
                         return $db;
                     } else {
@@ -172,15 +173,15 @@ class Db
                     $module_config = $this->getModuleConfig($module);
                     if ($module_config && $module_config->database) {
                         // у этого модуля собственный адаптер
-                        $db = $this->establishConnection(
-                            $module_config->database,
-                        );
+                        if ( ! $this->reconnectDatabase($db)) {
+                            throw new Exception("Database not connected");
+                        }
+                        $this->declareDependentDatabase($db, $module_config, $reg);
                         $reg->set($k_module, $db);
                         return $db;
                     }
                 }
-                $db = $this->establishConnection($this->config->database);
-                if (!$db) {
+                if ( ! $this->reconnectDatabase($db)) {
                     throw new Exception("Database not connected");
                 }
                 \Zend_Db_Table::setDefaultAdapter($db);
@@ -370,6 +371,10 @@ class Db
         try {
             $db = $this->getConnection($database);
 
+            if ($db instanceof \Core_Db_Adapter_Pdo_Mysql) {
+                \Core_Db_Adapter_Pdo_Mysql::registerAdapter($db);
+            }
+
             //переопределяем config для нового подключения к базе
             if ($this->config->database !== $database) {
                 $conf = $this->config->toArray();
@@ -402,12 +407,68 @@ class Db
                 $db->query("SET search_path TO $this->schemaName");
             }
             return $db;
+
         } catch (\Zend_Db_Adapter_Exception $e) {
             Error::catchDbException($e);
         } catch (\Zend_Exception $e) {
             Error::catchZendException($e);
         }
     }
+
+
+    /**
+     * Регистрирует соединение модуля как зависимое от основной транзакции
+     * @param \Zend_Db_Adapter_Abstract|null $db
+     * @param LaminasConfig                  $module_config
+     * @param Registry                       $reg
+     * @return void
+     * @throws \Throwable
+     */
+    private function declareDependentDatabase(
+        ?\Zend_Db_Adapter_Abstract $db,
+        LaminasConfig $module_config,
+        Registry $reg
+    ): void {
+
+        if ( ! $db instanceof \Core_Db_Adapter_Pdo_Mysql ||
+             empty($module_config->database->depends_on_transaction)
+        ) {
+            return;
+        }
+
+        $main = $reg->isRegistered("db|admin") ? $reg->get("db|admin") : null;
+
+        if ($main instanceof \Core_Db_Adapter_Pdo_Mysql && $main !== $db) {
+            \Core_Db_Adapter_Pdo_Mysql::declareDependent($db, $main);
+        }
+    }
+
+
+    /**
+     * Переподключает существующий адаптер, не создавая новый объект
+     * @param \Zend_Db_Adapter_Abstract $db
+     * @return bool
+     */
+    private function reconnectDatabase(\Zend_Db_Adapter_Abstract $db): bool {
+
+        try {
+            $db->closeConnection();
+            $db->getConnection();
+
+            if ($db instanceof \Core_Db_Adapter_Pdo_Mysql) {
+                \Core_Db_Adapter_Pdo_Mysql::registerAdapter($db);
+            }
+
+            return true;
+        } catch (\Zend_Db_Adapter_Exception $e) {
+            Error::catchDbException($e);
+        } catch (\Zend_Exception $e) {
+            Error::catchZendException($e);
+        }
+
+        return false;
+    }
+
 
     /**
      * получаем соединение с базой данных
@@ -1093,7 +1154,13 @@ class Db
                 return;
             }
 
-            $db = $this->establishConnection($config->database);
+            $db = $reg->isRegistered("db|admin") ? $reg->get("db|admin") : null;
+
+            if ( ! $db instanceof \Zend_Db_Adapter_Abstract) {
+                $db = $this->establishConnection($config->database);
+            } elseif ( ! $db->isConnected()) {
+                $this->reconnectDatabase($db);
+            }
 
             if (!($db instanceof \Zend_Db_Adapter_Abstract)) {
                 return;

@@ -143,7 +143,17 @@ class Parallel extends Db {
      */
     private function closeConnections(): void {
 
-        $this->db->closeConnection();
+        $main_db = $this->db;
+
+        \Core_Db_Adapter_Pdo_Mysql::resetConnections();
+
+        if ($main_db->isConnected()) {
+            if (method_exists($main_db, 'disconnect')) {
+                $main_db->disconnect();
+            } else {
+                $main_db->closeConnection();
+            }
+        }
 
         $key = "all_modules_" . $this->config->database->params->dbname;
 
@@ -156,7 +166,11 @@ class Parallel extends Db {
                     $db = $reg->get("db|{$module_name}");
 
                     if ($db instanceof \Zend_Db_Adapter_Abstract && $db->isConnected()) {
-                        $db->closeConnection();
+                        if (method_exists($db, 'disconnect')) {
+                            $db->disconnect();
+                        } else {
+                            $db->closeConnection();
+                        }
                     }
                 }
             }
@@ -222,6 +236,7 @@ class Parallel extends Db {
         } elseif ( ! $pid) {
             ob_start();
             socket_close($socket_child);
+            \Core_Db_Adapter_Pdo_Mysql::resetConnections();
 
             $start = microtime(true);
 

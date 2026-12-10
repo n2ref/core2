@@ -66,7 +66,12 @@ class Cli extends Db
         }
 
         $mod_instance = new $mod_cli();
-        $result = call_user_func_array(array($mod_instance, $action), $params);
+
+        try {
+            $result = call_user_func_array(array($mod_instance, $action), $params);
+        } finally {
+            \Core_Db_Adapter_Pdo_Mysql::rollbackActive();
+        }
 
         if (is_scalar($result)) {
             return (string)$result . PHP_EOL;

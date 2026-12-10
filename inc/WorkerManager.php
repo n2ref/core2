@@ -1433,6 +1433,8 @@ class WorkerManager {
                                     fwrite($worker, $request);
                                     //echo "Worker FAILED job: $job with exception: $msg \n\n";
                                     $this->toLog("Worker FAILED job (extra): $job with exception: $msg", self::LOG_LEVEL_WORKER_INFO);
+                                } finally {
+                                    \Core_Db_Adapter_Pdo_Mysql::rollbackActive();
                                 }
 
                             }
