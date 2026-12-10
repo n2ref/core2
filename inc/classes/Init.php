@@ -358,7 +358,10 @@ class Init extends Acl {
                 }
                 $action = "action_" . $action;
                 if (method_exists($core, $action)) {
-                    return $core->$action();
+                    $out = $core->$action();
+                    $this->finalizeWebserviceLog($out);
+
+                    return $out;
                 } else {
                     throw new Exception(sprintf($this->translate->tr("Модуль %s не существует"), $action), 404);
                 }
@@ -405,6 +408,8 @@ class Init extends Acl {
                 $action = "action_" . $action;
                 if (method_exists($modController, $action)) {
                     $out = $modController->$action();
+                    $this->finalizeWebserviceLog($out);
+
                     return $out;
                 } else {
                     throw new BadMethodCallException(sprintf($this->translate->tr("Метод %s не существует"), $action), 404);
@@ -664,6 +669,23 @@ class Init extends Acl {
             $this->checkWebservice();
             $webservice_api = new ModWebserviceApi();
             return $webservice_api->dispatchApikey(trim($apikey));
+        }
+    }
+
+
+    /**
+     * Завершает запись журнала веб-сервиса для текущего запроса.
+     * @param mixed $out
+     * @return void
+     */
+    private function finalizeWebserviceLog(mixed $out): void {
+
+        if (is_object($this->auth) &&
+            ! empty($this->auth->log_request) &&
+            is_object($this->auth->log_request) &&
+            method_exists($this->auth->log_request, 'finalize')
+        ) {
+            $this->auth->log_request->finalize($out);
         }
     }
 
