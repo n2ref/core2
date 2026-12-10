@@ -173,7 +173,7 @@ class Db
                     $module_config = $this->getModuleConfig($module);
                     if ($module_config && $module_config->database) {
                         // у этого модуля собственный адаптер
-                        if ( ! $this->reconnectDatabase($db)) {
+                        if ( ! $this->reconnectDatabase($db, $module_config->database)) {
                             throw new Exception("Database not connected");
                         }
                         $this->declareDependentDatabase($db, $module_config, $reg);
@@ -181,7 +181,7 @@ class Db
                         return $db;
                     }
                 }
-                if ( ! $this->reconnectDatabase($db)) {
+                if ( ! $this->reconnectDatabase($db, $this->config->database)) {
                     throw new Exception("Database not connected");
                 }
                 \Zend_Db_Table::setDefaultAdapter($db);
@@ -362,14 +362,24 @@ class Db
         return null;
     }
 
+
     /**
-     * @param LaminasConfig $database
+     * @param LaminasConfig                  $database
+     * @param \Zend_Db_Adapter_Abstract|null $reuse
      * @return \Zend_Db_Adapter_Abstract
      */
-    private function establishConnection(LaminasConfig $database): \Zend_Db_Adapter_Abstract
-    {
+    private function establishConnection(
+        LaminasConfig $database,
+        ?\Zend_Db_Adapter_Abstract $reuse = null
+    ): \Zend_Db_Adapter_Abstract {
         try {
-            $db = $this->getConnection($database);
+            if ($reuse) {
+                $reuse->closeConnection();
+                $reuse->getConnection();
+                $db = $reuse;
+            } else {
+                $db = $this->getConnection($database);
+            }
 
             if ($db instanceof \Core_Db_Adapter_Pdo_Mysql) {
                 \Core_Db_Adapter_Pdo_Mysql::registerAdapter($db);
@@ -382,16 +392,22 @@ class Db
                 $this->config = (new CoreConfig($conf))->getData();
             }
 
+            $session_statements = [];
+
             if ($database->adapter === "Pdo_Mysql") {
                 if ($this->config->system->timezone) {
-                    $db->query(
-                        "SET time_zone = '{$this->config->system->timezone}'",
-                    );
+                    $session_statements[] = [
+                        "SET time_zone = ?",
+                        [$this->config->system->timezone],
+                    ];
                 }
 
                 // Deprecated Вместо этого в конфиге надо указывать database.params.driver_options.1002 = "SET sql_mode = ' ... '"
                 if ($database->sql_mode) {
-                    $db->query("SET SESSION sql_mode = ?", $database->sql_mode);
+                    $session_statements[] = [
+                        "SET SESSION sql_mode = ?",
+                        [$database->sql_mode],
+                    ];
                 }
 
                 //set profiler
@@ -400,11 +416,19 @@ class Db
                     $this->_core_config->profile &&
                     $this->_core_config->profile->on
                 ) {
-                    $db->query("set profiling=1");
-                    $db->query("set profiling_history_size = 100");
+                    $session_statements[] = ["set profiling=1", []];
+                    $session_statements[] = ["set profiling_history_size = 100", []];
                 }
             } elseif ($database->adapter === "Pdo_Pgsql") {
-                $db->query("SET search_path TO $this->schemaName");
+                $session_statements[] = ["SET search_path TO $this->schemaName", []];
+            }
+
+            if ($db instanceof \Core_Db_Adapter_Pdo_Mysql) {
+                $db->setSessionStatements($session_statements);
+            } else {
+                foreach ($session_statements as [$sql, $bind]) {
+                    $db->query($sql, $bind);
+                }
             }
             return $db;
 
@@ -447,26 +471,20 @@ class Db
     /**
      * Переподключает существующий адаптер, не создавая новый объект
      * @param \Zend_Db_Adapter_Abstract $db
+     * @param LaminasConfig             $database
      * @return bool
      */
-    private function reconnectDatabase(\Zend_Db_Adapter_Abstract $db): bool {
+    private function reconnectDatabase(
+        \Zend_Db_Adapter_Abstract $db,
+        LaminasConfig $database
+    ): bool {
 
         try {
-            $db->closeConnection();
-            $db->getConnection();
-
-            if ($db instanceof \Core_Db_Adapter_Pdo_Mysql) {
-                \Core_Db_Adapter_Pdo_Mysql::registerAdapter($db);
-            }
-
-            return true;
-        } catch (\Zend_Db_Adapter_Exception $e) {
-            Error::catchDbException($e);
-        } catch (\Zend_Exception $e) {
-            Error::catchZendException($e);
+            $this->establishConnection($database, $db);
+            return $db->isConnected();
+        } catch (\Throwable $e) {
+            return false;
         }
-
-        return false;
     }
 
 
@@ -1159,7 +1177,7 @@ class Db
             if ( ! $db instanceof \Zend_Db_Adapter_Abstract) {
                 $db = $this->establishConnection($config->database);
             } elseif ( ! $db->isConnected()) {
-                $this->reconnectDatabase($db);
+                $this->reconnectDatabase($db, $config->database);
             }
 
             if (!($db instanceof \Zend_Db_Adapter_Abstract)) {

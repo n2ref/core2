@@ -39,6 +39,13 @@ class Core_Db_Adapter_Pdo_Mysql extends Zend_Db_Adapter_Pdo_Mysql {
     protected bool $_suppressDependencyReattach = false;
 
     /**
+     * Сессионные запросы, которые нужно выполнить после каждого подключения
+     *
+     * @var array<int, array{0: string, 1: array}>
+     */
+    protected array $_sessionStatements = [];
+
+    /**
      * @var Core_Db_Adapter_Pdo_Mysql[]
      */
     private static array $_activeAdapters = [];
@@ -300,12 +307,47 @@ class Core_Db_Adapter_Pdo_Mysql extends Zend_Db_Adapter_Pdo_Mysql {
 
         parent::_connect();
 
-        if ( ! $was_connected &&
-             ! $this->_suppressDependencyReattach &&
-             $this->_mainAdapter &&
-             $this->_mainAdapter->getTransactionLevel() > 0
-        ) {
-            $this->_mainAdapter->attachDependent($this);
+        if ( ! $was_connected) {
+            $this->applySessionStatements();
+
+            if ( ! $this->_suppressDependencyReattach &&
+                 $this->_mainAdapter &&
+                 $this->_mainAdapter->getTransactionLevel() > 0
+            ) {
+                $this->_mainAdapter->attachDependent($this);
+            }
+        }
+    }
+
+
+    /**
+     * Установка сессионных запросов, выполняемых после каждого подключения
+     * @param array<int, array{0: string, 1: array}> $statements
+     * @return void
+     */
+    public function setSessionStatements(array $statements): void {
+
+        $this->_sessionStatements = $statements;
+
+        if ($this->isConnected()) {
+            $this->applySessionStatements();
+        }
+    }
+
+
+    /**
+     * Выполнение сессионных запросов
+     * @return void
+     */
+    private function applySessionStatements(): void {
+
+        if ( ! $this->_connection || empty($this->_sessionStatements)) {
+            return;
+        }
+
+        foreach ($this->_sessionStatements as [$sql, $bind]) {
+            $stmt = $this->_connection->prepare($sql);
+            $stmt->execute($bind);
         }
     }
 
