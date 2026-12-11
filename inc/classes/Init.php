@@ -13,6 +13,7 @@ use Core2\Error;
 use Core2\Theme;
 use Core2\Router;
 
+require_once __DIR__ . "/../../bootstrap.php";
 
 
 
@@ -568,42 +569,6 @@ class Init extends Acl {
                 exit;
             }
             $this->auth->check_expired = 1;
-        }
-    }
-
-
-
-    /**
-     * проверка модуля на доступность
-     * @param $module
-     * @param $action
-     * @return void
-     * @throws \Core2\JsonException
-     * @throws Exception
-     */
-    private function checkModule($module, $action): void {
-        if ($action == 'index') {
-            $_GET['action'] = "index";
-
-            if ( ! $this->isModuleActive($module)) {
-                throw new Exception(sprintf($this->translate->tr("Модуль %s не существует"), $module), 404);
-            }
-
-            if (! $this->checkAcl($module, 'access')) {
-                throw new Exception(911);
-            }
-        }
-        else {
-            $submodule_id = $module . '_' . $action;
-            if ( ! $this->isModuleActive($submodule_id)) {
-                throw new Exception(sprintf($this->translate->tr("Субмодуль %s не существует"), $action), 404);
-            }
-            $mods = $this->getSubModule($submodule_id);
-
-            //TODO перенести проверку субмодуля в контроллер модуля
-            if ($mods['sm_id'] && !$this->checkAcl($submodule_id, 'access')) {
-                throw new Exception(911);
-            }
         }
     }
 

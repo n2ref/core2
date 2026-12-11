@@ -24,6 +24,7 @@ class CommonApi extends \Core2\Acl {
 	protected $auth;
 
     protected array $route = [];
+    protected Request $request;
 
 
     /**
