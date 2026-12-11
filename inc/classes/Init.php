@@ -705,7 +705,7 @@ class Init extends Acl {
                 if (!$token) return;
                 //TODO заменить модуль webservice на модуль auth
                 $bucket = new Core2\TokenBucket(
-                    capacity: 30,
+                    capacity: 200,
                     refillRate: 5.0
                 );
                 if (!$bucket->consume($token)) {
@@ -765,7 +765,7 @@ class Init extends Acl {
             //DEPRECATED ктото пытается авторизовать запрос при помощи api ключа
             // ключ проверим в webservice, если такой есть, то пропустим запрос, как если бы он авторизовался легальным способом
             $bucket = new Core2\TokenBucket(
-                capacity: 2,        // максимум 5 запросов
+                capacity: 200,      // максимум запросов
                 refillRate: 1.0     // +1 запрос в секунду
             );
             if (!$bucket->consume($token)) {
