@@ -39,6 +39,7 @@ class Error {
 				echo $msg;
 			}
 		}
+        exit();
 	}
 
 	/**

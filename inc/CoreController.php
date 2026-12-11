@@ -102,7 +102,8 @@ class CoreController extends Common implements File {
             try {
                 switch ($_GET['data']) {
                     case 'clear_cache':
-                        $this->cache->clearByNamespace($this->cache->getOptions()->getNamespace());
+                        $ns = $this->cache->getOptions()->getNamespace();
+                        $this->cache->clearByNamespace($ns);
                         header('Content-type: application/json; charset="utf-8"');
                         return json_encode(['status' => 'success']);
                 }
@@ -872,9 +873,14 @@ class CoreController extends Common implements File {
             if ($tab->activeTab == 1) {
                 if ( ! empty($_GET['kick'])) {
                     $sess = $this->dataSession->find($_GET['kick'])->current();
-
                     if ($sess->sid) {
-                        $sess->logout_time  = new \Zend_Db_Expr('NOW()');
+                        $m = new Memcached();
+                        $m->addServer('localhost', 11211);
+                        $m->setOption(Memcached::OPT_CONNECT_TIMEOUT, 1000);
+                        $m->setOption(Memcached::OPT_BINARY_PROTOCOL, true);
+                        $cacheKey = 'kick_' . md5($_SERVER['SERVER_NAME'] . $sess->id);
+                        $m->set($cacheKey, 1, 900);
+
                         $sess->is_kicked_sw = 'Y';
                         $sess->save();
                     }

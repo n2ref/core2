@@ -112,6 +112,7 @@ class Api extends Acl
             $location      = $this->getModuleLocation($module);
             $modController = "Mod" . ucfirst(strtolower($module)) . "Api";
             $this->requireController($location, $modController);
+
             $modController = new $modController();
             $action        = "action_" . $action;
 
@@ -144,6 +145,7 @@ class Api extends Acl
      * @throws Exception
      */
     private function requireController(string $location, string $apiController): void {
+
         $controller_path = $location . "/" . $apiController . ".php";
         if (!file_exists($controller_path)) {
             $msg = sprintf($this->translate->tr("Модуль %s не найден"), $apiController);
@@ -154,7 +156,13 @@ class Api extends Acl
             require_once $autoload;
         }
         require_once $controller_path; // подлючаем контроллер
-        if (!class_exists($apiController)) {
+
+        if ( ! is_subclass_of($apiController, "CommonApi")) {
+            $msg = sprintf($this->translate->tr("Класс %s не наследует CommonApi"), $apiController);
+            throw new Exception($msg, 500);
+        }
+
+        if ( ! class_exists($apiController)) {
             $msg = sprintf($this->translate->tr("Модуль %s сломан"), $location);
             throw new Exception($msg, 500);
         }
@@ -202,5 +210,4 @@ class Api extends Acl
             }
         }
     }
-
 }
