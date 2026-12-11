@@ -1188,7 +1188,7 @@ class ajaxFunc extends Common {
      * @param string $id
      * @return array
      */
-    private function getSessForm($id) : array {
+    public function getSessForm($id) : array {
 
         if (empty($this->orderFields)) {
             $sess_form = new SessionContainer('Form');

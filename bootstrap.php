@@ -1,6 +1,9 @@
 <?php
 use Core2\I18n;
 use Core2\Registry;
+use Core2\Error;
+
+require_once "inc/classes/Error.php";
 
 
 // Определяем DOCUMENT_ROOT (для прямых вызовов, например cron)
@@ -14,11 +17,17 @@ if ( ! file_exists($autoload)) {
 }
 
 require_once $autoload;
-require_once "inc/classes/Error.php";
 
 if ( ! empty($_SERVER['REQUEST_URI'])) {
-    $request_ext = explode(".", basename(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH)));
-    if ( ! empty($request_ext[1]) && in_array($request_ext[1], ['txt', 'js', 'css', 'env'])) {
+    $request_base = basename(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH));
+    $request_ext  = explode(".", $request_base);
+
+    // service worker отдаётся ядром, остальные js/css/txt/env файлы скрываем
+    $pwa_files = ['service-worker.js', 'sw.js'];
+    if ( ! empty($request_ext[1]) &&
+         in_array($request_ext[1], ['txt', 'js', 'css', 'env']) &&
+         ! in_array($request_base, $pwa_files, true)
+    ) {
         throw new \Exception("File not found", 404);
     }
 }
@@ -28,16 +37,19 @@ require_once "inc/classes/Theme.php";
 require_once "inc/classes/Registry.php";
 require_once "inc/classes/Config.php";
 require_once "inc/classes/Router.php";
+require_once "inc/classes/Pwa.php";
 require_once 'inc/classes/I18n.php';
 require_once 'inc/classes/Common.php';
 require_once 'inc/classes/Acl.php';
 require_once 'inc/classes/SSE.php';
+require_once 'inc/classes/TokenBucket.php';
 
 $conf_file = DOC_ROOT . "conf.ini";
 
 if ( ! file_exists($conf_file)) {
     throw new \Exception("conf.ini is missing.", 500);
 }
+
 $config_origin = [
     'system'       => ['name' => 'CORE2'],
     'include_path' => '',
@@ -88,6 +100,12 @@ try {
     $conf_d = __DIR__ . "/conf.ext.ini";
     if (file_exists($conf_d)) {
         $system_config->merge($conf->readIni($conf_d, $section));
+    }
+
+    $core_conf_file = __DIR__ . "/conf.ini";
+    if (file_exists($core_conf_file)) {
+        $core_config = new Core2\Config();
+        $system_config->core2 = $core_config->readIni($core_conf_file, 'production');
     }
 
     if (empty($_SERVER['HTTPS'])) {
@@ -141,10 +159,5 @@ $translate = new I18n($system_config);
 
 //сохраняем конфиг
 Registry::set('config', $system_config);
-
-//обрабатываем конфиг ядра
-$core_conf_file = __DIR__ . "/conf.ini";
-if (file_exists($core_conf_file)) {
-    $core_config = new Core2\Config();
-    Registry::set('core_config', $core_config->readIni($core_conf_file, 'production'));
-}
+Registry::set('core_config', $system_config->core2);
+unset($system_config);

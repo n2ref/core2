@@ -764,6 +764,20 @@ class Render extends Acl {
                             $tpl->filter_controls->filter_control->select->assign("[ATTR]", $attributes_str);
                             $tpl->filter_controls->filter_control->select->fillDropDown("filter-[RESOURCE]-[KEY]", $options, $control_value);
                             break;
+
+
+                        case 'select2' :
+                            $data    = $filter['data'] ?? [];
+                            $options = ['' => ''] + $data;
+
+                            if ( ! empty($filter['title'])) {
+                                $tpl->filter_controls->filter_control->select2->title->assign('[TITLE]', $filter['title']);
+                            }
+
+                            $tpl->filter_controls->filter_control->select2->assign("[KEY]",  $key);
+                            $tpl->filter_controls->filter_control->select2->assign("[ATTR]", $attributes_str);
+                            $tpl->filter_controls->filter_control->select2->fillDropDown("filter-[RESOURCE]-[KEY]", $options, $control_value);
+                            break;
                     }
 
                     $tpl->filter_controls->filter_control->assign("[#]",    $key);
@@ -1161,10 +1175,10 @@ class Render extends Acl {
     private function minify(string $html): string {
 
         $search = [
-            '/\>[^\S ]+/s',     // strip whitespaces after tags, except space
-            '/[^\S ]+\</s',     // strip whitespaces before tags, except space
-            '/(\s)+/s',         // shorten multiple whitespace sequences
-            '/<!--(.|\s)*?-->/' // Remove HTML comments
+            '/\>[^\S ]+/s',   // strip whitespaces after tags, except space
+            '/[^\S ]+\</s',   // strip whitespaces before tags, except space
+            '/(\s)+/s',       // shorten multiple whitespace sequences
+            '/<!--.*?-->/s',  // Remove HTML comments
         ];
 
         $replace = [
@@ -1174,7 +1188,8 @@ class Render extends Acl {
             '',
         ];
 
-        return preg_replace($search, $replace, $html);
+        $result = preg_replace($search, $replace, $html);
+        return is_string($result) ? $result : $html;
     }
 
 
@@ -1200,18 +1215,26 @@ class Render extends Acl {
 
         if ( ! empty($row['cells']) && strpos($str, 'TCOL_') !== false) {
             foreach ($row['cells'] as $field => $cell) {
-                $value = htmlspecialchars($cell['value'] ?? '');
-                $value = addslashes($value);
-                $value = str_replace(["\n", "\t"], ' ', $value);
-                $value = trim($value);
+                if (is_scalar($cell['value'])) {
+                    $value = htmlspecialchars((string)$cell['value'] ?? '');
+                    $value = addslashes($value);
+                    $value = str_replace(["\n", "\t"], ' ', $value);
+                    $value = trim($value);
+                } else {
+                    $value = '';
+                }
                 $str   = str_replace('[TCOL_' . strtoupper($field) . ']', $value, $str);
             }
 
             foreach ($row['cells'] as $field => $cell) {
-                $value = htmlspecialchars($cell['value'] ?? '');
-                $value = addslashes($value);
-                $value = str_replace(["\n", "\t"], ' ', $value);
-                $value = trim($value);
+                if (is_scalar($cell['value'])) {
+                    $value = htmlspecialchars((string)$cell['value'] ?? '');
+                    $value = addslashes($value);
+                    $value = str_replace(["\n", "\t"], ' ', $value);
+                    $value = trim($value);
+                } else {
+                    $value = '';
+                }
                 $str   = str_replace('TCOL_' . strtoupper($field), $value, $str);
             }
         }

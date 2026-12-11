@@ -99,7 +99,7 @@ class Db
             }
             return $this->_core_config;
         }
-        if ($k === "db2") {
+        if ($k === "db2") { //slave connection
             if ($module !== "admin") {
                 if ($reg->isRegistered($k_module)) {
                     return $reg->get($k_module);
@@ -113,11 +113,8 @@ class Db
                     return $db;
                 }
             }
-            if (!$reg->isRegistered("db2")) {
+            if ( ! $reg->isRegistered("db2")) {
                 $db = $this->establishConnection($this->config->database2);
-                if (!$db) {
-                    throw new Exception("Database replica not connected");
-                }
                 $reg->set("db2", $db);
             }
             return $reg->get("db2");
@@ -130,9 +127,6 @@ class Db
                 //подключение к базе по умолчанию (выполняется 1 раз)
 
                 $db = $this->establishConnection($this->config->database);
-                if (!$db) {
-                    throw new Exception("Database not connected");
-                }
                 \Zend_Db_Table::setDefaultAdapter($db);
                 $reg->set("db|admin", $db);
             }
@@ -149,24 +143,41 @@ class Db
                     $module_config = $this->getModuleConfig($module);
 
                     if ($module_config && $module_config->database) {
-                        // у этого модуля собственный адаптер
-                        $db = $this->establishConnection(
-                            $module_config->database,
-                        );
+                        // у этого модуля собственный адаптер, сразу возвращаем его подключение
+                        $db = $this->establishConnection($module_config->database);
+                        $this->declareDependentDatabase($db, $module_config, $reg);
                         $reg->set($k_module, $db);
                         return $db;
                     } else {
                         $reg->set($k_module, "db"); //храним в реестре только указание, что $k_module будет использовать подключение по умолчанию
-                        if ($reg->isRegistered("db|admin")) {
-                            $db = $reg->get("db|admin");
-                            return $db;
-                        }
                     }
                 }
             }
+
             $db = $reg->get($k_module);
-            if ($db === "db") {
-                $db = $reg->get("db|admin");
+            if ($db === "db") { //у модуля нет своего адаптера
+                $k_module = "db|admin";
+                $db = $reg->get($k_module);
+            }
+            if ( ! $db || ! $db->isConnected()) {
+                //соединение разорвалось в процессе работы скрипта
+                if ($module !== "admin") {
+                    $module_config = $this->getModuleConfig($module);
+                    if ($module_config && $module_config->database) {
+                        // у этого модуля собственный адаптер
+                        if ( ! $this->reconnectDatabase($db, $module_config->database)) {
+                            throw new Exception("Database not connected");
+                        }
+                        $this->declareDependentDatabase($db, $module_config, $reg);
+                        $reg->set($k_module, $db);
+                        return $db;
+                    }
+                }
+                if ( ! $this->reconnectDatabase($db, $this->config->database)) {
+                    throw new Exception("Database not connected");
+                }
+                \Zend_Db_Table::setDefaultAdapter($db);
+                $reg->set("db|admin", $db);
             }
             return $db;
         }
@@ -286,7 +297,11 @@ class Db
         }
         // Получение экземпляра модели текущего модуля
         elseif (strpos($k, "data") === 0) {
-            if ($reg->isRegistered($k)) {
+
+            if ($reg->isRegistered($k) &&
+                $reg->get($k) &&
+                $reg->get($k)?->getAdapter()?->isConnected()
+            ) {
                 $v = $reg->get($k);
             } else {
                 $model = substr($k, 4);
@@ -298,10 +313,8 @@ class Db
                 $r = new \ReflectionClass(get_called_class());
                 $classLoc = $r->getFileName();
                 $classPath = strstr($classLoc, "/mod/");
-                if (
-                    $classPath &&
-                    strpos($classPath, dirname(strstr($location, "/mod/"))) !==
-                        0
+                if ($classPath &&
+                    strpos($classPath, dirname(strstr($location, "/mod/"))) !== 0
                 ) {
                     //происходит если модель вызывается из метода, который был вызван из другого модуля
                     $classPath = substr($classPath, 5);
@@ -343,14 +356,29 @@ class Db
         return null;
     }
 
+
     /**
-     * @param LaminasConfig $database
+     * @param LaminasConfig                  $database
+     * @param \Zend_Db_Adapter_Abstract|null $reuse
      * @return \Zend_Db_Adapter_Abstract
      */
-    private function establishConnection(LaminasConfig $database)
-    {
+    private function establishConnection(
+        LaminasConfig $database,
+        ?\Zend_Db_Adapter_Abstract $reuse = null
+    ): \Zend_Db_Adapter_Abstract {
+
         try {
-            $db = $this->getConnection($database);
+            if ($reuse) {
+                $reuse->closeConnection();
+                $reuse->getConnection();
+                $db = $reuse;
+            } else {
+                $db = $this->getConnection($database);
+            }
+
+            if ($db instanceof \Core_Db_Adapter_Pdo_Mysql) {
+                \Core_Db_Adapter_Pdo_Mysql::registerAdapter($db);
+            }
 
             //переопределяем config для нового подключения к базе
             if ($this->config->database !== $database) {
@@ -359,16 +387,22 @@ class Db
                 $this->config = (new CoreConfig($conf))->getData();
             }
 
+            $session_statements = [];
+
             if ($database->adapter === "Pdo_Mysql") {
                 if ($this->config->system->timezone) {
-                    $db->query(
-                        "SET time_zone = '{$this->config->system->timezone}'",
-                    );
+                    $session_statements[] = [
+                        "SET time_zone = ?",
+                        [$this->config->system->timezone],
+                    ];
                 }
 
                 // Deprecated Вместо этого в конфиге надо указывать database.params.driver_options.1002 = "SET sql_mode = ' ... '"
                 if ($database->sql_mode) {
-                    $db->query("SET SESSION sql_mode = ?", $database->sql_mode);
+                    $session_statements[] = [
+                        "SET SESSION sql_mode = ?",
+                        [$database->sql_mode],
+                    ];
                 }
 
                 //set profiler
@@ -377,19 +411,80 @@ class Db
                     $this->_core_config->profile &&
                     $this->_core_config->profile->on
                 ) {
-                    $db->query("set profiling=1");
-                    $db->query("set profiling_history_size = 100");
+                    $session_statements[] = ["set profiling=1", []];
+                    $session_statements[] = ["set profiling_history_size = 100", []];
                 }
             } elseif ($database->adapter === "Pdo_Pgsql") {
-                $db->query("SET search_path TO $this->schemaName");
+                $session_statements[] = ["SET search_path TO $this->schemaName", []];
             }
-            return $db;
+
+            if ($db instanceof \Core_Db_Adapter_Pdo_Mysql) {
+                $db->setSessionStatements($session_statements);
+            } else {
+                foreach ($session_statements as [$sql, $bind]) {
+                    $db->query($sql, $bind);
+                }
+            }
+
         } catch (\Zend_Db_Adapter_Exception $e) {
             Error::catchDbException($e);
         } catch (\Zend_Exception $e) {
             Error::catchZendException($e);
+        } catch (\Exception $e) {
+            Error::Exception($e->getMessage(), $e->getCode());
+        }
+
+        return $db;
+    }
+
+
+    /**
+     * Регистрирует соединение модуля как зависимое от основной транзакции
+     * @param \Zend_Db_Adapter_Abstract|null $db
+     * @param LaminasConfig                  $module_config
+     * @param Registry                       $reg
+     * @return void
+     * @throws \Throwable
+     */
+    private function declareDependentDatabase(
+        ?\Zend_Db_Adapter_Abstract $db,
+        LaminasConfig $module_config,
+        Registry $reg
+    ): void {
+
+        if ( ! $db instanceof \Core_Db_Adapter_Pdo_Mysql ||
+             empty($module_config->database->depends_on_transaction)
+        ) {
+            return;
+        }
+
+        $main = $reg->isRegistered("db|admin") ? $reg->get("db|admin") : null;
+
+        if ($main instanceof \Core_Db_Adapter_Pdo_Mysql && $main !== $db) {
+            \Core_Db_Adapter_Pdo_Mysql::declareDependent($db, $main);
         }
     }
+
+
+    /**
+     * Переподключает существующий адаптер, не создавая новый объект
+     * @param \Zend_Db_Adapter_Abstract $db
+     * @param LaminasConfig             $database
+     * @return bool
+     */
+    private function reconnectDatabase(
+        \Zend_Db_Adapter_Abstract $db,
+        LaminasConfig $database
+    ): bool {
+
+        try {
+            $this->establishConnection($database, $db);
+            return $db->isConnected();
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
 
     /**
      * получаем соединение с базой данных
@@ -398,24 +493,27 @@ class Db
      * @return \Zend_Db_Adapter_Abstract
      * @throws \Zend_Db_Exception
      */
-    protected function getConnection(
-        LaminasConfig $database,
-    ): \Zend_Db_Adapter_Abstract {
+    protected function getConnection(LaminasConfig $database): \Zend_Db_Adapter_Abstract {
+
         $params = $database->params->toArray();
+
         if ($database->adapter === "Pdo_Mysql") {
             $params["adapterNamespace"] = "Core_Db_Adapter";
             require_once "Core_Db_Adapter_Pdo_Mysql.php";
             $this->schemaName = $params["dbname"] ?? "";
+
         } elseif ($database->adapter === "Pdo_Pgsql") {
             $params["adapterNamespace"] = "Zend_Db_Adapter";
             $params["dbname"] = $params["pgname"] ?? "postgres";
             $this->schemaName = $params["dbname"];
         }
+
         Registry::set("dbschema", $this->schemaName);
         $db = \Zend_Db::factory($database->adapter, $params);
         $db->getConnection();
         return $db;
     }
+
 
     /**
      * получаем имя схемы базы данных
@@ -506,12 +604,28 @@ class Db
         $auth = new SessionContainer("Auth");
 
         if ($auth && $auth->ID && $auth->LIVEID) {
-            $row = $this->dataSession->find($auth->LIVEID)->current();
+            require_once __DIR__ . '/SessionStore.php';
 
-            if ($row) {
-                $row->logout_time = new \Zend_Db_Expr("NOW()");
-                $row->is_expired_sw = $expired;
-                $row->save();
+            try {
+                (new SessionStore())->update((int)$auth->LIVEID, [
+                    'logout_time'   => date('Y-m-d H:i:s'),
+                    'last_activity' => date('Y-m-d H:i:s'),
+                    'is_expired_sw' => $expired === 'Y' ? 'Y' : 'N',
+                ]);
+            } catch (\Throwable $e) {
+                // выход из системы не должен зависеть от буфера
+            }
+
+            try {
+                $row = $this->dataSession->find($auth->LIVEID)->current();
+
+                if ($row) {
+                    $row->logout_time = new \Zend_Db_Expr("NOW()");
+                    $row->is_expired_sw = $expired;
+                    $row->save();
+                }
+            } catch (\Throwable $e) {
+                // БД может быть недоступна — данные останутся в буфере
             }
         }
 
@@ -544,10 +658,13 @@ class Db
             if ($auth->LIVEID) {
                 // у юзера есть сессия
                 $data["sid"] = $auth->getManager()->getId();
-                $row = $this->dataSession->find($auth->LIVEID)->current();
-                if ($row) {
-                    $row->last_activity = new \Zend_Db_Expr("NOW()");
-                    $row->save();
+
+                require_once __DIR__ . '/SessionStore.php';
+
+                try {
+                    (new SessionStore())->touch((int)$auth->LIVEID);
+                } catch (\Throwable $e) {
+                    // буфер недоступен — не критично
                 }
             } else {
                 // сессии нет, авторизовывается каждый запрос
@@ -685,11 +802,12 @@ class Db
      */
     public function getEnumValueById($id)
     {
-        $res = $this->db->fetchOne(
-            "SELECT name FROM core_enum WHERE id = ?",
-            $id,
-        );
-        return $res;
+        $db = "db";
+        if ( ! empty($this->config->database2)) {
+            $db = "db2";
+        }
+
+        return $this->$db->fetchOne("SELECT name FROM core_enum WHERE id = ?", $id);
     }
 
     /**
@@ -699,8 +817,12 @@ class Db
      */
     public function getEnumById($id)
     {
-        $enum = $this->db->fetchRow(
-            "
+        $db = "db";
+        if ( ! empty($this->config->database2)) {
+            $db = "db2";
+        }
+
+        $enum = $this->$db->fetchRow("
             SELECT id,
                    name,
                    custom_field,
@@ -751,21 +873,23 @@ class Db
         return $this->translate->tr($str, $module);
     }
 
+
     /**
      * Активна ли учетка юзера
      * @param int $id
      * @return bool|string
      */
-    final public function isUserActive($id)
-    {
+    final public function isUserActive($id) {
+
         if ($id === -1) {
             return true;
         }
-        return $this->db->fetchOne(
-            "SELECT 1 FROM core_users WHERE u_id=? AND visible='Y'",
-            $id,
-        );
+
+        $db = ! empty($this->config->database2) ? "db2" : "db";
+
+        return $this->$db->fetchOne("SELECT 1 FROM core_users WHERE u_id = ? AND visible = 'Y'", $id);
     }
+
 
     /**
      * Проверка активности модуля
@@ -950,14 +1074,15 @@ class Db
         return $loc;
     }
 
+
     /**
      * @param string $module_id
+     * @return array
      */
-    final public function getModule(string $module_id): array
-    {
+    final public function getModule(string $module_id): array {
+
         $this->getAllModules();
-        return Registry::isRegistered("_modules") &&
-            isset(Registry::get("_modules")[$module_id])
+        return ! empty(Registry::get("_modules")[$module_id])
             ? Registry::get("_modules")[$module_id]
             : [];
     }
@@ -1075,10 +1200,12 @@ class Db
                 return;
             }
 
-            $db = $this->establishConnection($config->database);
+            $db = $reg->isRegistered("db|admin") ? $reg->get("db|admin") : null;
 
-            if (!($db instanceof \Zend_Db_Adapter_Abstract)) {
-                return;
+            if ( ! $db instanceof \Zend_Db_Adapter_Abstract) {
+                $db = $this->establishConnection($config->database);
+            } elseif ( ! $db->isConnected()) {
+                $this->reconnectDatabase($db, $config->database);
             }
 
             \Zend_Db_Table::setDefaultAdapter($db);

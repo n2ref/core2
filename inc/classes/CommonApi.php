@@ -9,6 +9,7 @@ use Core2\Error;
 use Core2\Emitter;
 use Core2\Request;
 use Core2\Routing\Router;
+use Core2\HttpException;
 
 /**
  * Class CommonApi
@@ -23,6 +24,7 @@ class CommonApi extends \Core2\Acl {
 	protected $auth;
 
     protected array $route = [];
+    protected Request $request;
 
 
     /**
@@ -35,6 +37,7 @@ class CommonApi extends \Core2\Acl {
 
 		$this->auth  = $reg->isRegistered('auth') ? $reg->get('auth') : null;
         $this->route = $reg->isRegistered('route') ? $reg->get('route') : [];
+        $this->request = new Request();
 
 	}
 
@@ -170,7 +173,7 @@ class CommonApi extends \Core2\Acl {
         }
         $h = getallheaders();
 
-        switch ($_SERVER['REQUEST_METHOD']) {
+        switch ($this->request->getMethod()) {
             case 'GET':
                 $request_raw = null;
                 break;
@@ -243,7 +246,7 @@ class CommonApi extends \Core2\Acl {
         try {
             return $route_method->run($request);
 
-        } catch (\Core2\HttpException $e) {
+        } catch (HttpException $e) {
             http_response_code($e->getCode());
 
             return [
@@ -270,9 +273,10 @@ class CommonApi extends \Core2\Acl {
                 http_response_code(400);
             }
 
+            $is_debug = $this->config?->debug?->on || $this->auth->ADMIN;
             return [
                 'error_code'    => 'error',
-                'error_message' => $e->getMessage()
+                'error_message' => $is_debug ? $e->getMessage() : $this->_('Ошибка. Обновите страницу или попробуйте позже')
             ];
         }
     }

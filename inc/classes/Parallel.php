@@ -17,7 +17,7 @@ class Parallel extends Db {
      * @param array|null $options
      * @throws \Zend_Exception
      */
-    public function __construct(array $options = null) {
+    public function __construct(?array $options = null) {
         parent::__construct();
 
         if ( ! empty($options['pool_size'])) {
@@ -50,7 +50,7 @@ class Parallel extends Db {
      * @return array
      * @throws \Exception
      */
-    public function start(\Closure $task_callback = null): array {
+    public function start(?\Closure $task_callback = null): array {
 
         $this->closeConnections();
 
@@ -143,7 +143,17 @@ class Parallel extends Db {
      */
     private function closeConnections(): void {
 
-        $this->db->closeConnection();
+        $main_db = $this->db;
+
+        \Core_Db_Adapter_Pdo_Mysql::resetConnections();
+
+        if ($main_db->isConnected()) {
+            if (method_exists($main_db, 'disconnect')) {
+                $main_db->disconnect();
+            } else {
+                $main_db->closeConnection();
+            }
+        }
 
         $key = "all_modules_" . $this->config->database->params->dbname;
 
@@ -156,7 +166,11 @@ class Parallel extends Db {
                     $db = $reg->get("db|{$module_name}");
 
                     if ($db instanceof \Zend_Db_Adapter_Abstract && $db->isConnected()) {
-                        $db->closeConnection();
+                        if (method_exists($db, 'disconnect')) {
+                            $db->disconnect();
+                        } else {
+                            $db->closeConnection();
+                        }
                     }
                 }
             }
@@ -222,6 +236,7 @@ class Parallel extends Db {
         } elseif ( ! $pid) {
             ob_start();
             socket_close($socket_child);
+            \Core_Db_Adapter_Pdo_Mysql::resetConnections();
 
             $start = microtime(true);
 
@@ -236,6 +251,10 @@ class Parallel extends Db {
                         E_CORE_WARNING, E_COMPILE_WARNING, E_PARSE
                     ])
                 ) {
+                    $this->log->error('Core2 parallel task fatal error', [
+                        'error'  => $error,
+                        'buffer' => (string)$buffer,
+                    ]);
                     $this->sendSocketData($socket_parent, [
                         'id'       => $task_id,
                         'pid'      => posix_getpid(),
@@ -248,7 +267,7 @@ class Parallel extends Db {
 
             try {
                 $result_value = $task();
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $result_value = [
                     'error_message' => $e->getMessage(),
                     'file'          => $e->getFile(),
@@ -303,7 +322,16 @@ class Parallel extends Db {
         $sending_data  = serialize($data) . "--{$this->boundary}--\0\r\n";
         $buffer_length = mb_strlen($sending_data, '8bit');
 
-        socket_write($socket, $sending_data, $buffer_length);
+        $result = @socket_write($socket, $sending_data, $buffer_length);
+
+        if ($result === false) {
+            $this->log->error('Core2 parallel task sendSocketData failed:', [
+                'code'  => socket_last_error($socket),
+                'error' => socket_strerror(socket_last_error($socket)),
+                'debug' => debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 10),
+            ]);
+        }
+
         socket_close($socket);
     }
 

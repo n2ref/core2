@@ -4,6 +4,7 @@ namespace Core2;
 require_once 'Acl.php';
 require_once 'Navigation.php';
 require_once 'Templater3.php';
+require_once 'Pwa.php';
 
 use Exception;
 use Templater3;
@@ -197,6 +198,28 @@ class Menu extends Acl {
             }
         }
 
+        // PWA: постоянный пункт панели навигации для установки приложения
+        $pwa = new Pwa();
+        if ($pwa->isEnabled() && THEME !== 'default' && $tpl_menu->issetBlock('navigate_item')) {
+            if (empty($navigate_items['main'])) {
+                $navigate_items['main'] = [];
+            }
+
+            $navigate_items['main'][] = [
+                'type'        => 'link',
+                'title'       => $pwa->getInstallTitle(),
+                'icon'        => $pwa->getInstallIcon(),
+                'link'        => '#',
+                'id'          => 'core2-pwa-install',
+                'class'       => 'core2-pwa-install',
+                'onclick'     => 'if (window.Core2Pwa) { window.Core2Pwa.install(); } return false;',
+                'position'    => 'main',
+                'seq'         => 1000,
+                'serial'      => -1,
+                'module_name' => 'pwa',
+            ];
+        }
+
         if ( ! empty($navigate_items)) {
             $nav = new Navigation();
             foreach ($navigate_items as $place => $places) {
@@ -234,17 +257,22 @@ class Menu extends Acl {
         }
 
 
-        if ( ! empty($this->config->system) &&
-             ! empty($this->config->system->theme) &&
-             ! empty($this->config->system->theme->bg_color) &&
-             ! empty($this->config->system->theme->text_color) &&
-             ! empty($this->config->system->theme->border_color) &&
-            $tpl_menu->issetBlock('theme_style')
-        ) {
-            $tpl_menu->theme_style->assign("[BG_COLOR]",     $this->config->system->theme->bg_color);
-            $tpl_menu->theme_style->assign("[TEXT_COLOR]",   $this->config->system->theme->text_color);
-            $tpl_menu->theme_style->assign("[BORDER_COLOR]", $this->config->system->theme->border_color);
+        if ($tpl_menu->issetBlock('theme_style')) {
+            if ( ! empty($this->config->system) &&
+                 ! empty($this->config->system->theme) &&
+                 ! empty($this->config->system->theme->bg_color) &&
+                 ! empty($this->config->system->theme->text_color) &&
+                 ! empty($this->config->system->theme->border_color)
+            ) {
+                $tpl_menu->theme_style->assign("[BG_COLOR]",     $this->config->system->theme->bg_color);
+                $tpl_menu->theme_style->assign("[TEXT_COLOR]",   $this->config->system->theme->text_color);
+                $tpl_menu->theme_style->assign("[BORDER_COLOR]", $this->config->system->theme->border_color);
+            }
+
+            $is_show_search_menu = (bool)$this->config?->system?->theme?->show_search;
+            $tpl_menu->theme_style->assign("[SHOW_SEARCH_MENU]", $is_show_search_menu ? "block" : "none");
         }
+
 
         $tpl->assign('<!--index-->', $tpl_menu->render());
         $out = '';
@@ -280,7 +308,7 @@ class Menu extends Acl {
         }
         $tpl->assign("<!--system_css-->", $system_css);
 
-        return $tpl->render();
+        return (new Pwa())->inject($tpl->render());
     }
 
 

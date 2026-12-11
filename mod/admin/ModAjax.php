@@ -725,8 +725,11 @@ class ModAjax extends ajaxFunc {
             return $this->response;
         }
 
-        if ($refid) {
-            $this->cache->clearByTags(['role' . $refid]);
+        if ($role_id) {
+            // Переименование роли меняет название роли внутри ACL, поэтому кеш роли
+            // нужно сбрасывать даже если изменилось только название
+            $this->cache->clearByTags(['role' . $role_id]);
+            $this->cache->remove('acl_' . $role_id . \Core2\Acl::INHER_ROLES);
         }
 
         if ( ! empty($data['is_copy']) && $role_id) {

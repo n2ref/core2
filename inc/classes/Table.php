@@ -97,6 +97,8 @@ abstract class Table extends Acl {
     const SEARCH_AUTOCOMPLETE_TABLE = 'autocomplete_table';
 
     const FILTER_SELECT      = 'select';
+
+    const FILTER_SELECT2     = 'select2';
     const FILTER_TEXT        = 'text';
     const FILTER_MATCH       = 'match';
     const FILTER_TEXT_STRICT = 'text_strict';
@@ -313,7 +315,7 @@ abstract class Table extends Acl {
      * @param int|null $nmbr_control
      * @return mixed
      */
-    public function getSearch(int $nmbr_control = null): mixed {
+    public function getSearch(?int $nmbr_control = null): mixed {
 
         $search = null;
 
@@ -340,7 +342,7 @@ abstract class Table extends Acl {
      * @param int|null $nmbr_control
      * @return mixed
      */
-    public function getFilters(int $nmbr_control = null): mixed {
+    public function getFilters(?int $nmbr_control = null): mixed {
 
         $filter = null;
 
@@ -981,9 +983,11 @@ abstract class Table extends Acl {
                 $template = $profile_controller->getUserData("table_template_{$this->resource}_{$hash}");
                 $template = $template ?: [];
                 $template[hash('crc32b', $template_title)] = [
-                    'title'  => $template_title,
-                    'search' => $this->session->table->search ?? [],
-                    'column' => $this->session->table->columns ?? [],
+                    'title'      => $template_title,
+                    'search'     => $this->session->table->search ?? [],
+                    'column'     => $this->session->table->columns ?? [],
+                    'order'      => $this->session->table->order ?? [],
+                    'order_type' => $this->session->table->order_type ?? [],
                 ];
 
                 $profile_controller->putUserData("table_template_{$this->resource}_{$hash}", $template);
@@ -1014,8 +1018,10 @@ abstract class Table extends Acl {
                 $template = $template ?: [];
 
                 if (isset($template[$template_id])) {
-                    $this->session->table->search  = $template[$template_id]['search'];
-                    $this->session->table->columns = $template[$template_id]['column'];
+                    $this->session->table->search     = $template[$template_id]['search'];
+                    $this->session->table->columns    = $template[$template_id]['column'];
+                    $this->session->table->order      = $template[$template_id]['order'] ?? '';
+                    $this->session->table->order_type = $template[$template_id]['order_type'] ?? '';
                 }
             }
         }
@@ -1084,6 +1090,7 @@ abstract class Table extends Acl {
     /**
      * Получение данных.
      * @return array
+     * @deprecated требуется использовать fetchRecords
      */
     abstract public function fetchRows(): array;
 
@@ -1133,14 +1140,10 @@ abstract class Table extends Acl {
     private function getTableState(): array {
 
         $table_state = [];
-
-        if ($profile_controller = $this->getProfileController()) {
-            $hash         = $this->getUniqueHash();
-            $profile_data = $profile_controller->getUserData("table_state_{$this->resource}_{$hash}");
-
-            if ($profile_data && is_array($profile_data)) {
-                $table_state = $profile_data;
-            }
+        $hash         = $this->getUniqueHash();
+        $profile_data = $this->emit("getUserData", ["table_state_{$this->resource}_{$hash}"]);
+        if ($profile_data && is_array($profile_data)) {
+            $table_state = $profile_data;
         }
 
         return $table_state;
@@ -1155,8 +1158,6 @@ abstract class Table extends Acl {
      * @throws \Zend_Db_Adapter_Exception
      */
     protected function saveTableState(): void {
-
-        if ($profile_controller = $this->getProfileController()) {
 
             $table = [];
 
@@ -1192,10 +1193,10 @@ abstract class Table extends Acl {
                 $table['order']      = $order;
                 $table['order_type'] = $order_type;
             }
-
-            $hash = $this->getUniqueHash();
-            $profile_controller->putUserData("table_state_{$this->resource}_{$hash}", $table);
-        }
+            if ($table) {
+                $hash = $this->getUniqueHash();
+                $this->emitAsync("putUserData", ["table_state_{$this->resource}_{$hash}" => $table]);
+            }
     }
 
 

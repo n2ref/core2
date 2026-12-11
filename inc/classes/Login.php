@@ -3,8 +3,8 @@ namespace Core2;
 
 require_once 'Templater3.php';
 require_once 'Tool.php';
+require_once 'Pwa.php';
 
-use _PHPStan_5a70c2d68\Nette\Utils\DateTime;
 use Laminas\Session\Container as SessionContainer;
 use Exception;
 use Templater3;
@@ -12,8 +12,9 @@ use Templater3;
 /**
  * @property Model\Users              $dataUsers
  * @property \ModWebserviceController $modWebservice
+ * @property \ModWebserviceApi        $apiWebservice
  */
-class Login extends \Common {
+class Login extends Db {
 
     private $system_name = '';
     private $favicon     = [];
@@ -147,7 +148,7 @@ class Login extends \Common {
      * @param string|null $return_url
      * @return array|string[]
      */
-    public function enter(string $login, string $password, string $return_url = null):array
+    public function enter(string $login, string $password, ?string $return_url = null):array
     {
         if (empty($login)) {
             return [
@@ -176,11 +177,13 @@ class Login extends \Common {
 
                     $name        =  $_SERVER['HTTP_USER_AGENT'] ?? '';
                     $name        =  $name ?: "{$login}-" . crc32(uniqid());
-                    $token       = $this->modWebservice->webtokens()->createWebtoken($login, $name);
-                    $return_url .= parse_url($return_url, PHP_URL_QUERY)
-                        ? "&access_token={$token}"
-                        : "?access_token={$token}";
-
+                    $data = $this->apiWebservice->getJwtToken($name);
+                    if (!empty($data['token'])) {
+                        $token = $data['token'];
+                        $return_url .= parse_url($return_url, PHP_URL_QUERY)
+                            ? "&access_token={$token}"
+                            : "?access_token={$token}";
+                    }
                     return [
                         'status'     => 'success',
                         'return_url' => $return_url,
@@ -252,55 +255,57 @@ class Login extends \Common {
                 //субмдуль регистрации выключен
             }
             else {
-                $auth_config = $this->modAuth->moduleConfig->auth;
-                $reg_config = $this->modAuth->moduleConfig->registration;
-                $restore_config = $this->modAuth->moduleConfig->restore;
+                $auth_config = $this->modAuth?->moduleConfig?->auth;
+                $reg_config = $this->modAuth?->moduleConfig?->registration;
+                $restore_config = $this->modAuth?->moduleConfig?->restore;
 
-                if ($auth_config->ldap &&
-                    $auth_config->ldap->on
-                ) {
-                    $tpl->assign("id=\"gfhjkm", "id=\"gfhjkm\" data-ldap=\"1");
-                }
-
-                if ($auth_config->social) {
-                    if ($auth_config->social->fb &&
-                        $auth_config->social->fb->on &&
-                        $auth_config->social->fb->app_id &&
-                        $auth_config->social->fb->api_secret &&
-                        $auth_config->social->fb->redirect_url
+                if ($auth_config) {
+                    if ($auth_config->ldap &&
+                        $auth_config->ldap->on
                     ) {
-
-                        $tpl->social->fb->assign('[APP_ID]', $auth_config->social->fb->app_id);
-                        $tpl->social->fb->assign('[REDIRECT_URL]', $auth_config->social->fb->redirect_url);
+                        $tpl->assign("id=\"gfhjkm", "id=\"gfhjkm\" data-ldap=\"1");
                     }
 
-                    if ($auth_config->social->ok &&
-                        $auth_config->social->ok->on &&
-                        $auth_config->social->ok->app_id &&
-                        $auth_config->social->ok->public_key &&
-                        $auth_config->social->ok->secret_key &&
-                        $auth_config->social->ok->redirect_url
-                    ) {
+                    if ($auth_config->social) {
+                        if ($auth_config->social->fb &&
+                            $auth_config->social->fb->on &&
+                            $auth_config->social->fb->app_id &&
+                            $auth_config->social->fb->api_secret &&
+                            $auth_config->social->fb->redirect_url
+                        ) {
 
-                        $tpl->social->ok->assign('[APP_ID]', $auth_config->social->ok->app_id);
-                        $tpl->social->ok->assign('[REDIRECT_URL]', $auth_config->social->ok->redirect_url);
-                    }
+                            $tpl->social->fb->assign('[APP_ID]', $auth_config->social->fb->app_id);
+                            $tpl->social->fb->assign('[REDIRECT_URL]', $auth_config->social->fb->redirect_url);
+                        }
 
-                    if ($auth_config->social->vk &&
-                        $auth_config->social->vk->on &&
-                        $auth_config->social->vk->app_id &&
-                        $auth_config->social->vk->api_secret &&
-                        $auth_config->social->vk->redirect_url
-                    ) {
+                        if ($auth_config->social->ok &&
+                            $auth_config->social->ok->on &&
+                            $auth_config->social->ok->app_id &&
+                            $auth_config->social->ok->public_key &&
+                            $auth_config->social->ok->secret_key &&
+                            $auth_config->social->ok->redirect_url
+                        ) {
 
-                        $tpl->social->vk->assign('[APP_ID]', $auth_config->social->vk->app_id);
-                        $tpl->social->vk->assign('[REDIRECT_URL]', $auth_config->social->vk->redirect_url);
-                    }
+                            $tpl->social->ok->assign('[APP_ID]', $auth_config->social->ok->app_id);
+                            $tpl->social->ok->assign('[REDIRECT_URL]', $auth_config->social->ok->redirect_url);
+                        }
 
-                    if ($auth_config->social->google &&
-                        $auth_config->social->google->on
-                    ) {
-                        $tpl->social->google->assign('[OAUTH2]', $this->apiAuth->getAuthUrl('google'));
+                        if ($auth_config->social->vk &&
+                            $auth_config->social->vk->on &&
+                            $auth_config->social->vk->app_id &&
+                            $auth_config->social->vk->api_secret &&
+                            $auth_config->social->vk->redirect_url
+                        ) {
+
+                            $tpl->social->vk->assign('[APP_ID]', $auth_config->social->vk->app_id);
+                            $tpl->social->vk->assign('[REDIRECT_URL]', $auth_config->social->vk->redirect_url);
+                        }
+
+                        if ($auth_config->social->google &&
+                            $auth_config->social->google->on
+                        ) {
+                            $tpl->social->google->assign('[OAUTH2]', $this->apiAuth->getAuthUrl('google'));
+                        }
                     }
                 }
 
@@ -341,17 +346,9 @@ class Login extends \Common {
         $authNamespace = new SessionContainer('Auth');
         $authNamespace->accept_answer = true;
 
-        $session_life = $this->db->fetchOne("
-            SELECT value
-            FROM core_settings
-            WHERE visible = 'Y'
-              AND code = 'session_lifetime'
-            LIMIT 1
-        ");
-
-        if ($session_life) {
-            $authNamespace->setExpirationSeconds($session_life, "accept_answer");
-        }
+        $session_life = (int)$this->getSetting('session_lifetime');
+        if (!$session_life) $session_life = 1800; //столько будет жить сессия на сервере без активности юзера
+        $authNamespace->setExpirationSeconds($session_life, "accept_answer");
 
         if (session_id() == 'deleted') {
             throw new Exception($this->_("Ошибка сохранения сессии. Проверьте настройки системного времени."));
@@ -436,12 +433,12 @@ class Login extends \Common {
                 throw new \Exception($this->translate->tr("Неверный пароль"));
             }
 
-//            if (Tool::password_needs_upgrade((string)$user['u_pass']) && !empty($user['u_id'])) {
-//                $where = $this->db->quoteInto('u_id = ?', (int)$user['u_id']);
-//                $this->db->update('core_users', [
-//                    'u_pass' => Tool::password_hash_secure($password),
-//                ], $where);
-//            }
+            if (Tool::password_needs_upgrade((string)$user['u_pass']) && !empty($user['u_id'])) {
+                $where = $this->db->quoteInto('u_id = ?', (int)$user['u_id']);
+                $this->db->update('core_users', [
+                    'u_pass' => Tool::password_hash_secure($password),
+                ], $where);
+            }
 
             $this->auth($user);
 
@@ -499,8 +496,10 @@ class Login extends \Common {
 
         require_once __DIR__ . '/../CoreController.php';
 
+        $root_hash = $this->core_config?->auth?->root_password_hash;
+
         $auth            = [];
-        $auth['u_pass']  = \CoreController::RP;
+        $auth['u_pass']  = $root_hash ?: \CoreController::RP;
         $auth['u_id']    = -1;
         $auth['u_login'] = 'root';
         $auth['email']   = 'easter.by@gmail.com';
@@ -564,28 +563,22 @@ class Login extends \Common {
 
         if ($auth && $auth->ID && $auth->ID > 0) {
 
+            require_once __DIR__ . '/SessionStore.php';
+
             $sid = $auth->getManager()->getId();
-            $sess = $this->dataSession;
-            $row = $sess->fetchRow($sess->select()
-                ->where("logout_time IS NULL AND user_id = ?", $auth->ID)
-                ->where("sid = ?", $sid)
-                ->where("ip = ?", $_SERVER['REMOTE_ADDR'])
-                ->limit(1));
 
-            if ( ! $row) {
-                $row             = $sess->createRow();
-                $row->sid        = $sid;
-                $row->login_time = new \Zend_Db_Expr('NOW()');
-                $row->user_id    = $auth->ID;
-                $row->ip         = $_SERVER['REMOTE_ADDR'];
-                $row->save();
-            }
+            $store = new SessionStore();
+            $id    = $store->save([
+                'sid'     => $sid,
+                'user_id' => (int)$auth->ID,
+                'ip'      => $_SERVER['REMOTE_ADDR'] ?? '',
+            ]);
 
-            if ( ! $row->id) {
+            if ( ! $id) {
                 throw new \Exception($this->translate->tr("Не удалось сохранить данные сессии"));
             }
 
-            return $row->id;
+            return $id;
         }
     }
 
@@ -637,7 +630,7 @@ class Login extends \Common {
             }
         }
 
-        return $tpl->render();
+        return (new Pwa())->inject($tpl->render());
     }
 
 
@@ -697,7 +690,7 @@ class Login extends \Common {
         if ($this->config->registry->pass_expired == 'Y' && //проставлен признак
             $this->config->registry->pass_expired_days &&   // задано кол-во дней на устаревание пароля
             intval($this->config->registry->pass_expired_days) > 0) {
-            $rowUser->date_expired = (new DateTime())->modify("+{$this->config->registry->pass_expired_days} days")->format('Y-m-d H:i:s');
+            $rowUser->date_expired = (new \DateTime())->modify("+{$this->config->registry->pass_expired_days} days")->format('Y-m-d H:i:s');
             $rowUser->reg_key = null;
         }
         $rowUser->save();

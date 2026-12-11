@@ -14,6 +14,8 @@ class Cli extends Db
      */
     public function run($module, $action, $params) {
 
+        register_shutdown_function(array($this, 'fatal_handler'));
+
         Registry::set('context', array($module, $action));
         Registry::set('auth', new \StdClass());
 
@@ -64,12 +66,33 @@ class Cli extends Db
         }
 
         $mod_instance = new $mod_cli();
-        $result = call_user_func_array(array($mod_instance, $action), $params);
+
+        try {
+            $result = call_user_func_array(array($mod_instance, $action), $params);
+        } finally {
+            \Core_Db_Adapter_Pdo_Mysql::rollbackActive();
+        }
 
         if (is_scalar($result)) {
             return (string)$result . PHP_EOL;
         }
 
         return PHP_EOL;
+    }
+
+
+    /**
+     * @return void
+     */
+    public function fatal_handler(): void {
+
+        $error = error_get_last();
+
+        if ($error !== null) {
+            $errfile = $error["file"];
+            $errline = $error["line"];
+            $errstr  = $error["message"];
+            $this->log->error($errstr . chr(10) . $errfile . "($errline)");
+        }
     }
 }

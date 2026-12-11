@@ -10,11 +10,6 @@
       "name": "misterEaster",
       "email": "easter.by@gmail.com",
       "role": "Developer"
-    },
-    {
-      "name": "Shabunin Igor",
-      "email": "shabuninil24@gmail.com",
-      "role": "Developer"
     }
   ],
   "minimum-stability": "dev",
@@ -33,6 +28,7 @@
     "laminas/laminas-config": "3.10.1",
     "laminas/laminas-permissions-acl": "2.17.0",
     "laminas/laminas-serializer": "2.18.0",
+    "laminas/laminas-ldap": "2.18.1",
     "belhard/zend-db": "dev-master",
     "belhard/xajax": "dev-master",
     "belhard/floatthead": "dev-master",
@@ -46,10 +42,10 @@
     "phpseclib/phpseclib": "~2.0",
     "zircote/swagger-php": "6.*",
     "phpmailer/phpmailer": "v6.9.3",
-    "predis/predis": "v3.4.2",
     "ext-json": "*",
     "ext-zip": "*",
     "ext-mbstring": "*",
+    "ext-memcached": "*",
     "ext-curl": "*",
     "ext-gd": "*",
     "ext-intl": "*",
@@ -65,5 +61,12 @@
     "post-update-cmd": [
       "mkdir -m 0777 -p vendor/belhard/xajax/xajax_js/deferred"
     ]
+  },
+  "config": {
+    "policy": {
+      "advisories": {
+        "block": false
+      }
+    }
   }
 }
