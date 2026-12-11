@@ -32,9 +32,9 @@ class Request {
         if (!$request) {
             $request = ServerRequest::fromGlobals();
         }
-        $this->request = $request;
 
-        $this->query  = $_SERVER['QUERY_STRING'];
+        $this->request = $request;
+        $this->query   = $_SERVER['QUERY_STRING'] ?? '';
 
         $this->props['GET']    = $_GET;
         $this->props['POST']   = $_POST;
