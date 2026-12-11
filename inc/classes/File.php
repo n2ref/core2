@@ -13,8 +13,15 @@ require_once(__DIR__ . "/Image.php");
 
 use Laminas\Session\Container as SessionContainer;
 use Aws\S3\S3Client;
+use Aws\S3\Exception\S3Exception;
 
+/**
+ *
+ */
 class File extends \Common {
+
+    private const S3_THUMB_SUFFIX = '_thumb';
+
     private $content;
     private $resource;
     private $imgWidth = 80;
@@ -109,46 +116,102 @@ class File extends \Common {
         $this->content = $content;
     }
 
-    public function getContent($table, $id)
-    {
+
+    /**
+     * Клиент S3 или null, если S3 не настроен
+     * @return S3Client|null
+     */
+    private function getS3Client():? S3Client {
+
+        $s3 = $this->config->s3;
+
+        if ( ! $s3) {
+            return null;
+        }
+
+        return new S3Client([
+            'region'                  => 'us-west-2',
+            'version'                 => 'latest',
+            'endpoint'                => $s3->host,
+            'credentials'             => [
+                'key'    => $s3->access_key,
+                'secret' => $s3->secret_key,
+            ],
+            // Set the S3 class to use objects.dreamhost.com/bucket
+            // instead of bucket.objects.dreamhost.com
+            'use_path_style_endpoint' => true,
+        ]);
+    }
+
+
+    /**
+     * Разбор значения поля storage: "S3|bucket|key"
+     * (с поддержкой старого формата "S3|bucket|a|b|c")
+     * @param string $storage
+     * @return array|null
+     */
+    private static function parseStorage(string $storage): ?array {
+
+        $s = explode("|", $storage);
+
+        if (($s[0] ?? '') !== 'S3' || empty($s[1]) || empty($s[2])) {
+            return null;
+        }
+
+        $key = $s[2];
+        if (isset($s[3], $s[4])) {
+            $key .= "|{$s[3]}|{$s[4]}";
+        }
+
+        return [
+            'bucket' => $s[1],
+            'key'    => $key,
+        ];
+    }
+
+
+    /**
+     * @param $table
+     * @param $id
+     * @return mixed
+     * @throws \Exception
+     */
+    public function getContent($table, $id) {
+
         $quote_table_files = $this->db->quoteIdentifier($table . '_files');
-        $content = $this->db->fetchRow("SELECT `content`, `storage`, `hash` FROM {$quote_table_files} WHERE id = ?", $id);
-        //$cacheed = $this->config->temp . '/' . $content['hash'];
+        $content           = $this->db->fetchRow("
+            SELECT `content`, 
+                   `storage`, 
+                   `hash` 
+            FROM {$quote_table_files} 
+            WHERE id = ?
+        ", $id);
+
         if ($content['storage']) {
-            $s      = explode("|", $content['storage']);
-            if ($s[0] === 'S3') {
+            $storage = self::parseStorage($content['storage']);
+
+            if ($storage) {
                 // Check S3 Storage
-                if ($s3 = $this->config->s3) {
-                    try {
-                        $client = new S3Client([
-                            'region' => 'us-west-2',
-                            'version' => 'latest',
-                            'endpoint' => $s3->host,
-                            'credentials' => [
-                                'key' => $s3->access_key,
-                                'secret' => $s3->secret_key
-                            ],
-                            // Set the S3 class to use objects.dreamhost.com/bucket
-                            // instead of bucket.objects.dreamhost.com
-                            'use_path_style_endpoint' => true
-                        ]);
-                        //$listResponse = $client->listBuckets();
-                        $key = $s[2];
-                        if (isset($s[3])) $key .= "|{$s[3]}|{$s[4]}";
-                        $object  = $client->getObject(['Bucket' => $s[1], 'Key' => $key]);
-                        $content = $object['Body']->getContents();
+                $client = $this->getS3Client();
 
-                        return $content;
-
-                    } catch (\Exception $e) {
-                        throw new \Exception($e->getMessage());
-                        //TODO Log me!
-                    }
-                } else {
+                if ( ! $client) {
                     throw new \Exception("S3 settings not found", 404);
+                }
+
+                try {
+                    $object = $client->getObject([
+                        'Bucket' => $storage['bucket'],
+                        'Key'    => $storage['key'],
+                    ]);
+                    return $object['Body']->getContents();
+
+                } catch (\Exception $e) {
+                    $this->log->error("S3 error", $e);
+                    throw new \Exception($e->getMessage());
                 }
             }
         }
+
         return $content['content'];
     }
 
@@ -176,31 +239,85 @@ class File extends \Common {
                 header("HTTP/1.1 304 Not Modified");
             }
         }
-
     }
+
 
     /**
      * @param string $table
      * @param int    $id
      * @return string
+     * @throws \Exception
      */
-    public function getThumb(string $table, int $id): string
-    {
+    public function getThumb(string $table, int $id): string {
+
         $this->getFileData($table, $id);
         $quote_table_files = $this->db->quoteIdentifier($table . '_files');
-        $thumb = $this->db->fetchOne("SELECT `thumb` FROM {$quote_table_files} WHERE id = ?", $id);
-        //Если задан размер тамбнейла или если тамбнейла нет в базе
-        if (!empty($_GET['size']) || !$thumb) {
-            $content = $this->getContent($table, $id);
-            ob_start();
-            $image = new Image();
-            $image->outStringResized($content, $this->data['type'], $this->imgWidth, $this->imgHeight);
-            $this->content = ob_get_clean();
+        $thumb             = $this->db->fetchOne("SELECT `thumb` FROM {$quote_table_files} WHERE id = ?", $id);
 
-        } else {
-            $this->content = $thumb;
+        //Если задан размер тамбнейла или если тамбнейла нет в базе
+        if (empty($_GET['size'])) {
+            // Старые записи: тамбнейл лежит в базе
+            if ( ! empty($thumb)) {
+                $this->content = $thumb;
+
+                return $this->content;
+            }
+
+            // Новые записи: тамбнейл лежит в S3 рядом с content
+            $thumb_s3 = $this->getThumbFromS3();
+            if ($thumb_s3 !== null) {
+                $this->content = $thumb_s3;
+
+                return $this->content;
+            }
         }
+
+        // Генерируем из оригинала (в т.ч. для старых записей)
+        $content = $this->getContent($table, $id);
+        ob_start();
+        $image = new Image();
+        $image->outStringResized($content, $this->data['type'], $this->imgWidth, $this->imgHeight);
+        $this->content = ob_get_clean();
+
         return $this->content;
+    }
+
+
+    /**
+     * Тамбнейл из S3 или null, если объекта нет
+     * @return string|null
+     * @throws \Exception
+     */
+    private function getThumbFromS3():? string {
+
+        $storage = self::parseStorage((string)($this->data['storage'] ?? ''));
+        if ( ! $storage) {
+            return null;
+        }
+
+        $client = $this->getS3Client();
+        if ( ! $client) {
+            return null;
+        }
+
+        try {
+            $object = $client->getObject([
+                'Bucket' => $storage['bucket'],
+                'Key'    => $storage['key'] . self::S3_THUMB_SUFFIX,
+            ]);
+
+            return $object['Body']->getContents();
+
+        } catch (S3Exception $e) {
+            // Объекта нет — сгенерируем тамбнейл на лету
+            if ($e->getStatusCode() === 404 ||
+                in_array($e->getAwsErrorCode(), ['NoSuchKey', 'NotFound'], true)
+            ) {
+                return null;
+            }
+
+            throw new \Exception($e->getMessage());
+        }
     }
 
 
@@ -263,7 +380,7 @@ class File extends \Common {
         $res = $this->db->fetchAll($SQL, $arr);
 
         if (str_contains($this->resource, '_')) {
-            list($module, $action) = explode("_", $this->resource);
+            [$module, $action] = explode("_", $this->resource);
         } else {
             $module = $this->resource;
             $action = 'index';

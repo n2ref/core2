@@ -1147,6 +1147,17 @@ class ajaxFunc extends Common {
                             'Key'    => $key,
                             'Body'   => $content,
                         ]);
+
+                        // Тамбнейл грузим рядом с content, только для новых файлов
+                        if (is_string($thumb_content) && $thumb_content !== '') {
+                            $client->putObject([
+                                'Bucket' => $s3->bucket,
+                                'Key'    => "{$key}_thumb",
+                                'Body'   => $thumb_content,
+                            ]);
+                            $thumb_content = null;
+                        }
+
                         $key     = "S3|{$s3->bucket}|$key";
                         $content = null;
 
