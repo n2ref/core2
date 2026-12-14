@@ -36,6 +36,7 @@ class SessionStore extends Db {
      * @param \Memcached|null $mc
      */
     public function __construct(?\Memcached $mc = null) {
+        parent::__construct();
         $this->mc = $mc;
     }
 
