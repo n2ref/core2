@@ -264,7 +264,7 @@ class File extends \Common {
             }
 
             // Новые записи: тамбнейл лежит в S3 рядом с content
-            $thumb_s3 = $this->getThumbFromS3();
+            $thumb_s3 = $this->getThumbFromS3($table);
             if ($thumb_s3 !== null) {
                 $this->content = $thumb_s3;
 
@@ -279,20 +279,80 @@ class File extends \Common {
         $image->outStringResized($content, $this->data['type'], $this->imgWidth, $this->imgHeight);
         $this->content = ob_get_clean();
 
+        // Сохраняем сгенерированный тамбнейл туда же, где хранится content
+        if (empty($_GET['size']) && $this->content !== '') {
+            $this->saveThumb($table, $id, $this->content);
+        }
+
         return $this->content;
     }
 
 
     /**
+     * Сохранение тамбнейла в S3 или БД (туда же, где хранится content)
+     *
+     * @param string $table
+     * @param int    $id
+     * @param string $content
+     * @return void
+     * @throws \Exception
+     */
+    private function saveThumb(string $table, int $id, string $content): void {
+
+        $storage = self::parseStorage((string)($this->data['storage'] ?? ''));
+
+        if ($storage) {
+            $client = $this->getS3Client();
+            if ( ! $client) {
+                throw new \Exception("S3 settings not found", 404);
+            }
+
+            $client->putObject([
+                'Bucket' => $storage['bucket'],
+                'Key'    => $storage['key'] . self::S3_THUMB_SUFFIX,
+                'Body'   => $content,
+            ]);
+
+            return;
+        }
+
+        $this->db->update(
+            $table . '_files',
+            ['thumb' => $content],
+            $this->db->quoteInto('id = ?', $id)
+        );
+    }
+
+
+    /**
      * Тамбнейл из S3 или null, если объекта нет
+     * @param string $table
      * @return string|null
      * @throws \Exception
      */
-    private function getThumbFromS3():? string {
+    private function getThumbFromS3(string $table): ?string {
 
         $storage = self::parseStorage((string)($this->data['storage'] ?? ''));
-        if ( ! $storage) {
-            return null;
+
+        if ($storage) {
+            $bucket = $storage['bucket'];
+            $key    = $storage['key'];
+
+        } else {
+            // Запись без content в S3: ключ строим по таблице/refid/hash,
+            // как это делает миграция файлов в S3
+            $s3 = $this->config->s3;
+            if ( ! $s3) {
+                return null;
+            }
+
+            $hash = trim((string)($this->data['hash'] ?? ''));
+            if ($hash === '') {
+                return null;
+            }
+
+            $bucket = $s3->bucket;
+            $key    = "{$table}/{$this->data['refid']}/{$hash}";
         }
 
         $client = $this->getS3Client();
@@ -302,8 +362,8 @@ class File extends \Common {
 
         try {
             $object = $client->getObject([
-                'Bucket' => $storage['bucket'],
-                'Key'    => $storage['key'] . self::S3_THUMB_SUFFIX,
+                'Bucket' => $bucket,
+                'Key'    => $key . self::S3_THUMB_SUFFIX,
             ]);
 
             return $object['Body']->getContents();

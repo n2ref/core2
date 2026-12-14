@@ -8,7 +8,6 @@ class Cli extends Db
 {
 
     /**
-     * Cli
      * @return string
      * @throws \Exception
      */
@@ -23,22 +22,27 @@ class Cli extends Db
             ? array()
             : (is_array($params) ? $params : array($params));
 
-        //$this->db; // FIXME хак
+        $location = $this->getModuleLocation($module);
 
-        if ( ! $this->isModuleInstalled($module)) {
-            throw new \Exception(sprintf($this->_("Module '%s' not found"), $module));
-        }
+        if ($module == 'admin') {
+            $mod_cli      = 'ModAdminCli';
+            $mod_cli_path = __DIR__ . "/../../mod/admin/ModAdminCli.php";
 
-        if ( ! $this->isModuleActive($module)) {
-            throw new \Exception(sprintf($this->_("Module '%s' does not active"), $module));
-        }
+        } else {
+            if ( ! $this->isModuleInstalled($module)) {
+                throw new \Exception(sprintf($this->_("Module '%s' not found"), $module));
+            }
 
-        $location     = $this->getModuleLocation($module);
-        $mod_cli      = 'Mod' . ucfirst(strtolower($module)) . 'Cli';
-        $mod_cli_path = "{$location}/{$mod_cli}.php";
+            if ( ! $this->isModuleActive($module)) {
+                throw new \Exception(sprintf($this->_("Module '%s' does not active"), $module));
+            }
 
-        if ( ! file_exists($mod_cli_path)) {
-            throw new \Exception(sprintf($this->_("File '%s' does not exists"), $mod_cli_path));
+            $mod_cli      = 'Mod' . ucfirst(strtolower($module)) . 'Cli';
+            $mod_cli_path = "{$location}/{$mod_cli}.php";
+
+            if ( ! file_exists($mod_cli_path)) {
+                throw new \Exception(sprintf($this->_("File '%s' does not exists"), $mod_cli_path));
+            }
         }
 
         require_once $mod_cli_path;

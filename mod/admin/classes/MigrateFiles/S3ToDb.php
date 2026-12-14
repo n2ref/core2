@@ -1,0 +1,427 @@
+<?php
+
+namespace Core2\Mod\Admin\MigrateFiles;
+
+require_once __DIR__ . '/../MigrateFiles.php';
+
+use Core2\ClientS3;
+
+
+/**
+ * Перенос файлов из S3 обратно в таблицы *_files
+ */
+class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
+
+    /**
+     * Примерное время скачивания одного файла из S3 (сек)
+     */
+    private const S3_DOWNLOAD_SECONDS_PER_FILE = 0.1;
+
+    /**
+     * Количество файлов, которых нет в S3
+     */
+    private int $missingCount = 0;
+
+
+    /**
+     * Подсчёт файлов в S3 и вывод примерного времени переноса
+     *
+     * @return string
+     * @throws \Exception
+     */
+    public function countFiles(): string {
+
+        $tables = $this->getFilesTables();
+
+        if (empty($tables)) {
+            return "Подходящие таблицы *_files не найдены.";
+        }
+
+        $lines        = [];
+        $totalContent = 0;
+        $totalThumb   = 0;
+        $totalRows    = 0;
+
+        foreach ($tables as $table) {
+            $count = $this->countTableFilesToDb($table);
+
+            $totalContent += $count['content'];
+            $totalThumb   += $count['thumb'];
+            $totalRows    += $count['rows'];
+
+            $lines[] = sprintf(
+                "%s: content=%d, thumb=%d",
+                $table['name'],
+                $count['content'],
+                $count['thumb']
+            );
+        }
+
+        $totalFiles = $totalContent + $totalThumb;
+        $estimate   = $this->formatDuration($totalFiles * self::S3_DOWNLOAD_SECONDS_PER_FILE);
+
+        $summary = implode("\n", $lines) . "\n\n"
+            . "Таблиц: " . count($tables) . "\n"
+            . "Строк с файлами: {$totalRows}\n"
+            . "Файлов к переносу: {$totalFiles} (content: {$totalContent}, thumb: {$totalThumb})\n"
+            . "Примерное время переноса: ~{$estimate} "
+            . "(из расчёта " . self::S3_DOWNLOAD_SECONDS_PER_FILE . " сек/файл)";
+
+        if ( ! $this->config->s3) {
+            $summary .= "\nВНИМАНИЕ: секция s3 в конфиге не найдена.";
+        }
+
+        return $summary . "\n\n"
+            . "Для запуска переноса выполните:\n"
+            . "php cli.php --module admin --action migrateFilesS3ToDb --param 1";
+    }
+
+
+    /**
+     * Перенос файлов из S3 в БД
+     *
+     * @return string
+     * @throws \Exception
+     */
+    public function migrateFiles(): string {
+
+        if ( ! $this->config->s3) {
+            throw new \Exception("S3 settings not found");
+        }
+
+        $tables = $this->getFilesTables();
+
+        if (empty($tables)) {
+            return "Подходящие таблицы *_files не найдены.";
+        }
+
+        $client = $this->createClientS3($this->config->s3);
+        $bucket = $client->getBucket();
+
+        $this->missingCount = 0;
+
+        foreach ($tables as $table) {
+            $this->migrateTableToDb($client, $bucket, $table);
+        }
+
+        if ($this->missingCount > 0) {
+            echo "\nНе удалось перенести файлов (нет в S3): {$this->missingCount}\n";
+        }
+
+        return 'OK';
+    }
+
+
+    /**
+     * Подсчёт файлов в S3 для таблицы
+     *
+     * @param array $tableInfo
+     * @return array
+     */
+    private function countTableFilesToDb(array $tableInfo): array {
+
+        $table      = $tableInfo['name'];
+        $hasContent = $tableInfo['has_content'];
+        $hasThumb   = $tableInfo['has_thumb'];
+        $hasStorage = $tableInfo['has_storage'];
+        $hasType    = $tableInfo['has_type'] ?? false;
+
+        $quotedTable = $this->db->quoteIdentifier($table);
+        $contentCol  = $this->db->quoteIdentifier('content');
+        $thumbCol    = $this->db->quoteIdentifier('thumb');
+        $storageCol  = $this->db->quoteIdentifier('storage');
+        $hashCol     = $this->db->quoteIdentifier('hash');
+        $typeCol     = $this->db->quoteIdentifier('type');
+
+        [$contentCond, $thumbCond] = $this->getMigrationConditions(
+            $hasContent, $hasThumb, $hasStorage, $hasType,
+            $contentCol, $thumbCol, $storageCol, $hashCol, $typeCol
+        );
+
+        $conditions = array_filter([$contentCond, $thumbCond]);
+
+        if (empty($conditions)) {
+            return ['rows' => 0, 'content' => 0, 'thumb' => 0];
+        }
+
+        $where       = implode(' OR ', $conditions);
+        $contentExpr = $contentCond ? "SUM(CASE WHEN {$contentCond} THEN 1 ELSE 0 END)" : '0';
+        $thumbExpr   = $thumbCond ? "SUM(CASE WHEN {$thumbCond} THEN 1 ELSE 0 END)" : '0';
+
+        $row = $this->db->fetchRow(
+            "SELECT COUNT(*) AS rows_count,
+                    {$contentExpr} AS content_count,
+                    {$thumbExpr} AS thumb_count
+               FROM {$quotedTable}
+              WHERE {$where}"
+        );
+
+        return [
+            'rows'    => (int)($row['rows_count'] ?? 0),
+            'content' => (int)($row['content_count'] ?? 0),
+            'thumb'   => (int)($row['thumb_count'] ?? 0),
+        ];
+    }
+
+
+    /**
+     * Перенос файлов одной таблицы из S3 в БД
+     *
+     * @param ClientS3 $client
+     * @param string   $bucket
+     * @param array    $tableInfo
+     * @return int
+     * @throws \Exception
+     */
+    private function migrateTableToDb(ClientS3 $client, string $bucket, array $tableInfo): int {
+
+        $table      = $tableInfo['name'];
+        $hasContent = $tableInfo['has_content'];
+        $hasThumb   = $tableInfo['has_thumb'];
+        $hasStorage = $tableInfo['has_storage'];
+        $hasType    = $tableInfo['has_type'] ?? false;
+
+        $quotedTable = $this->db->quoteIdentifier($table);
+        $idCol       = $this->db->quoteIdentifier('id');
+        $refidCol    = $this->db->quoteIdentifier('refid');
+        $filenameCol = $this->db->quoteIdentifier('filename');
+        $hashCol     = $this->db->quoteIdentifier('hash');
+        $contentCol  = $this->db->quoteIdentifier('content');
+        $thumbCol    = $this->db->quoteIdentifier('thumb');
+        $storageCol  = $this->db->quoteIdentifier('storage');
+        $typeCol     = $this->db->quoteIdentifier('type');
+
+        [$contentCond, $thumbCond] = $this->getMigrationConditions(
+            $hasContent, $hasThumb, $hasStorage, $hasType,
+            $contentCol, $thumbCol, $storageCol, $hashCol, $typeCol
+        );
+
+        $conditions = array_filter([$contentCond, $thumbCond]);
+
+        if (empty($conditions)) {
+            return 0;
+        }
+
+        $where = implode(' OR ', $conditions);
+
+        $select = "{$idCol}, {$refidCol}, {$filenameCol}, {$hashCol}";
+
+        if ($hasStorage) {
+            $select .= ", {$storageCol}";
+        }
+        if ($hasContent) {
+            $select .= ", {$contentCol}";
+        }
+        if ($hasThumb) {
+            $select .= ", {$thumbCol}";
+        }
+        if ($hasType) {
+            $select .= ", {$typeCol}";
+        }
+
+        $lastId  = 0;
+        $counter = 0;
+
+        while (true) {
+            $row = $this->db->fetchRow(
+                "SELECT {$select}
+                   FROM {$quotedTable}
+                  WHERE {$idCol} > ?
+                    AND ({$where})
+                  ORDER BY {$idCol} ASC
+                  LIMIT 1",
+                $lastId
+            );
+
+            if ( ! $row) {
+                break;
+            }
+
+            $lastId = (int)$row['id'];
+
+            $content  = $hasContent ? $this->readBlobValue($row['content'] ?? null) : '';
+            $thumb    = $hasThumb ? $this->readBlobValue($row['thumb'] ?? null) : '';
+            $storage  = $hasStorage ? (string)($row['storage'] ?? '') : '';
+            $hash     = trim((string)($row['hash'] ?? ''));
+            $type     = $hasType ? (string)($row['type'] ?? '') : '';
+            $filename = str_replace(["\r", "\n", "\t"], ' ', (string)($row['filename'] ?? ''));
+
+            $storageData   = $this->parseStorage($storage);
+            $update        = [];
+            $echo          = [];
+            $deleteObjects = [];
+
+            if ($hasContent && $storageData) {
+                $s3Bucket = $storageData['bucket'];
+                $s3Key    = $storageData['key'];
+
+                if ($content === '') {
+                    try {
+                        $contentBody = $this->getObjectBody($client, $s3Bucket, $s3Key);
+
+                    } catch (\Exception $e) {
+                        throw new \Exception(
+                            "Ошибка переноса {$table} / {$filename} / content (s3://{$s3Bucket}/{$s3Key}): " . $e->getMessage(),
+                            0,
+                            $e
+                        );
+                    }
+
+                    if ($contentBody === null) {
+                        $missingFile = "{$table}\t{$filename}\tcontent\ts3://{$s3Bucket}/{$s3Key}";
+                        echo "{$missingFile}\tERROR: файл не найден в S3\n";
+
+                        $this->missingCount++;
+
+                    } else {
+                        $update['content'] = $contentBody;
+                        $echo[] = "{$table}\t{$filename}\tcontent\ts3://{$s3Bucket}/{$s3Key}";
+                        $deleteObjects[] = ['bucket' => $s3Bucket, 'key' => $s3Key];
+                        $update['storage'] = null;
+                    }
+
+                } else {
+                    // content уже в БД — ссылка на S3 больше не нужна
+                    $update['storage'] = null;
+                }
+            }
+
+            if ($hasThumb && $thumb === '' && ($storageData || $hash !== '')) {
+                if ( ! $hasType || strpos($type, 'image/') === 0) {
+                    if ($storageData) {
+                        $s3Bucket = $storageData['bucket'];
+                        $s3Key    = $storageData['key'] . self::S3_THUMB_SUFFIX;
+
+                    } else {
+                        $s3Bucket = $bucket;
+                        $s3Key    = "{$table}/{$row['refid']}/{$hash}" . self::S3_THUMB_SUFFIX;
+                    }
+
+                    try {
+                        $thumbBody = $this->getObjectBody($client, $s3Bucket, $s3Key);
+
+                    } catch (\Exception $e) {
+                        throw new \Exception(
+                            "Ошибка переноса {$table} / {$filename} / thumb (s3://{$s3Bucket}/{$s3Key}): " . $e->getMessage(),
+                            0,
+                            $e
+                        );
+                    }
+
+                    if ($thumbBody !== null) {
+                        $update['thumb'] = $thumbBody;
+                        $echo[] = "{$table}\t{$filename}\tthumb\ts3://{$s3Bucket}/{$s3Key}";
+                        $deleteObjects[] = ['bucket' => $s3Bucket, 'key' => $s3Key];
+                    }
+                }
+            }
+
+            if ( ! empty($update)) {
+                $this->db->update(
+                    $table,
+                    $update,
+                    $this->db->quoteInto("{$idCol} = ?", $row['id'])
+                );
+
+                foreach ($deleteObjects as $object) {
+                    try {
+                        $client->deleteFile($object['key'], $object['bucket']);
+
+                    } catch (\Exception $e) {
+                        throw new \Exception(
+                            "Ошибка удаления из S3 s3://{$object['bucket']}/{$object['key']} для {$table} / {$filename}: " . $e->getMessage(),
+                            0,
+                            $e
+                        );
+                    }
+                }
+            }
+
+            foreach ($echo as $line) {
+                echo "{$line}\n";
+                $counter++;
+            }
+        }
+
+        return $counter;
+    }
+
+
+    /**
+     * Условия выборки файлов, которые нужно перенести из S3 в БД
+     *
+     * @param bool   $hasContent
+     * @param bool   $hasThumb
+     * @param bool   $hasStorage
+     * @param bool   $hasType
+     * @param string $contentCol
+     * @param string $thumbCol
+     * @param string $storageCol
+     * @param string $hashCol
+     * @param string $typeCol
+     * @return array
+     */
+    private function getMigrationConditions(
+        bool $hasContent,
+        bool $hasThumb,
+        bool $hasStorage,
+        bool $hasType,
+        string $contentCol,
+        string $thumbCol,
+        string $storageCol,
+        string $hashCol,
+        string $typeCol
+    ): array {
+
+        $contentCond = null;
+
+        if ($hasContent && $hasStorage) {
+            $contentCond = "({$storageCol} LIKE 'S3|%' AND ({$contentCol} IS NULL OR OCTET_LENGTH({$contentCol}) = 0))";
+        }
+
+        $thumbCond = null;
+
+        if ($hasThumb) {
+            $sources = [];
+
+            if ($hasStorage) {
+                $sources[] = "{$storageCol} LIKE 'S3|%'";
+            }
+
+            $sources[] = "({$hashCol} IS NOT NULL AND {$hashCol} <> '')";
+
+            $thumbCond = "({$thumbCol} IS NULL OR OCTET_LENGTH({$thumbCol}) = 0) AND (" . implode(' OR ', $sources) . ")";
+
+            if ($hasType) {
+                $thumbCond = "({$thumbCond}) AND {$typeCol} LIKE 'image/%'";
+            }
+        }
+
+        return [$contentCond, $thumbCond];
+    }
+
+
+    /**
+     * Скачивание объекта из S3
+     *
+     * @param ClientS3 $client
+     * @param string   $bucket
+     * @param string   $key
+     * @return string|null
+     * @throws \Exception
+     */
+    private function getObjectBody(ClientS3 $client, string $bucket, string $key): ?string {
+
+        $body = $client->getContent($key, $bucket);
+
+        if ($body === null) {
+            return null;
+        }
+
+        if ($body === '') {
+            throw new \Exception("Объект в S3 пустой");
+        }
+
+        return $body;
+    }
+}
