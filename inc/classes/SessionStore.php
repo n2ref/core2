@@ -403,7 +403,7 @@ class SessionStore extends Db {
         $key = $this->indexKey();
 
         for ($i = 0; $i < 5; $i++) {
-            $cas  = null;
+            $cas  = 0;
             $list = $mc->get($key, null, $cas);
 
             if ($list === false) {
@@ -440,7 +440,7 @@ class SessionStore extends Db {
         $key = $this->indexKey();
 
         for ($i = 0; $i < 5; $i++) {
-            $cas  = null;
+            $cas  = 0;
             $list = $mc->get($key, null, $cas);
 
             if ($list === false || ! is_array($list)) {
