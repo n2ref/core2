@@ -333,7 +333,9 @@ class Init extends Acl {
             require_once 'Menu.php';
 
             $menu = new Core2\Menu();
-            if (empty($this->auth->init)) { //нет сессии на сервере
+            //JSON отдаём только для авторизации по токену/API (нет серверной сессии),
+            //а не для обычной сессии в браузере, в которой может отсутствовать флаг init
+            if (empty($this->auth->init) && ! ($this->auth instanceof SessionContainer)) {
                 header('Content-type: application/json; charset="utf-8"');
                 return $menu->getMenuMobile();
             }

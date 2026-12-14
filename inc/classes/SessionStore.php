@@ -31,6 +31,11 @@ class SessionStore extends Db {
      */
     private static $cron_installed = null;
 
+    /**
+     * @var bool|null
+     */
+    private $available;
+
 
     /**
      * @param \Memcached|null $mc
@@ -60,6 +65,27 @@ class SessionStore extends Db {
         }
 
         return $this->mc;
+    }
+
+
+    /**
+     * Доступен ли memcached. Если сервер недоступен, буфер работать не может,
+     * и данные сессии пишутся напрямую в MySQL.
+     *
+     * @return bool
+     */
+    private function isAvailable(): bool {
+
+        if ($this->available === null) {
+            try {
+                $versions        = $this->mc()->getVersion();
+                $this->available = ! empty($versions) && ! in_array(false, $versions, true);
+            } catch (\Throwable $e) {
+                $this->available = false;
+            }
+        }
+
+        return $this->available;
     }
 
 
@@ -158,9 +184,18 @@ class SessionStore extends Db {
      */
     public function save(array $data): int {
 
+        if ( ! $this->isAvailable()) {
+            return $this->saveDirect($data);
+        }
+
         $mc  = $this->mc();
         $id  = ! empty($data['id']) ? (int)$data['id'] : $this->nextId();
         $now = date('Y-m-d H:i:s');
+
+        if ( ! $id) {
+            //memcached отвечает, но не смог выдать идентификатор
+            return $this->saveDirect($data);
+        }
 
         $existing = $this->get($id);
 
@@ -186,10 +221,56 @@ class SessionStore extends Db {
 
 
     /**
+     * Прямая запись сессии в MySQL (когда memcached недоступен).
+     *
+     * @param array $data
+     * @return int
+     * @throws \Throwable
+     */
+    private function saveDirect(array $data): int {
+
+        $now = date('Y-m-d H:i:s');
+
+        $record = [
+            'sid'           => (string)($data['sid'] ?? ''),
+            'user_id'       => (int)($data['user_id'] ?? 0),
+            'ip'            => (string)($data['ip'] ?? ''),
+            'login_time'    => (string)($data['login_time'] ?? $now),
+            'last_activity' => (string)($data['last_activity'] ?? $now),
+            'logout_time'   => $data['logout_time'] ?? null,
+            'is_expired_sw' => (string)($data['is_expired_sw'] ?? 'N'),
+            'is_kicked_sw'  => (string)($data['is_kicked_sw'] ?? 'N'),
+        ];
+
+        $id = (int)($data['id'] ?? 0);
+
+        if ($id) {
+            $record['id'] = $id;
+
+            return $this->writeToDb($record) ? $id : 0;
+        }
+
+        $this->db->insert('core_session', $record);
+
+        return (int)$this->db->lastInsertId();
+    }
+
+
+    /**
      * @param int $id
      * @return array|null
      */
     public function get(int $id): ?array {
+
+        if ( ! $this->isAvailable()) {
+            try {
+                $record = $this->db->fetchRow("SELECT * FROM core_session WHERE id = ?", $id);
+
+                return $record ?: null;
+            } catch (\Throwable $e) {
+                return null;
+            }
+        }
 
         $record = $this->mc()->get($this->dataKey($id));
 
@@ -203,6 +284,16 @@ class SessionStore extends Db {
      * @return bool
      */
     public function update(int $id, array $patch): bool {
+
+        if ( ! $this->isAvailable()) {
+            try {
+                $this->db->update('core_session', $patch, ['id = ?' => $id]);
+
+                return true;
+            } catch (\Throwable $e) {
+                return false;
+            }
+        }
 
         $record = $this->get($id);
 
@@ -237,6 +328,16 @@ class SessionStore extends Db {
             return false;
         }
 
+        if ( ! $this->isAvailable()) {
+            try {
+                $this->db->update('core_session', ['last_activity' => date('Y-m-d H:i:s')], ['id = ?' => $id]);
+
+                return true;
+            } catch (\Throwable $e) {
+                return false;
+            }
+        }
+
         $mc  = $this->mc();
         $key = 'act_' . md5($this->prefix() . '_' . $id);
 
@@ -253,6 +354,16 @@ class SessionStore extends Db {
      * @return void
      */
     public function remove(int $id): void {
+
+        if ( ! $this->isAvailable()) {
+            try {
+                $this->db->delete('core_session', ['id = ?' => $id]);
+            } catch (\Throwable $e) {
+                // запись уже удалена или БД недоступна
+            }
+
+            return;
+        }
 
         $this->mc()->delete($this->dataKey($id));
         $this->indexRemove($id);
@@ -304,6 +415,10 @@ class SessionStore extends Db {
      * @return int количество обработанных записей
      */
     public function flush(): int {
+
+        if ( ! $this->isAvailable()) {
+            return 0;
+        }
 
         $ids = $this->indexList();
 

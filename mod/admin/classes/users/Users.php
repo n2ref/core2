@@ -73,6 +73,8 @@ class Users extends \Common {
         $authNamespace->ROLEID = $user['role_id'] ? $user['role_id'] : 0;
         $authNamespace->LDAP   = false;
         $authNamespace->LIVEID = NULL;
+        //сессия создана на сервере — иначе корневой index.php отдаст JSON для core2m
+        $authNamespace->init   = true;
 
         return true;
     }
