@@ -5,6 +5,7 @@ require_once __DIR__ . '/Common.php';
 
 use Aws\S3\S3Client;
 use Aws\S3\Exception\S3Exception;
+use Psr\Http\Message\StreamInterface;
 
 /**
  * Клиент S3-хранилища.
@@ -33,9 +34,10 @@ class ClientS3 extends \Common {
      * ClientS3 constructor.
      *
      * @param array<string, mixed>|object|null $config - параметры подключения, по умолчанию из conf.ini
+     * @param S3Client|null                    $client - готовый клиент AWS, например для тестов
      * @throws \Exception
      */
-    public function __construct(array|object|null $config = null) {
+    public function __construct(array|object|null $config = null, ?S3Client $client = null) {
 
         parent::__construct();
 
@@ -43,7 +45,7 @@ class ClientS3 extends \Common {
             $config = (object)$config;
         }
 
-        $s3 = $config ?: $this->config->s3;
+        $s3 = $config ?: $this->config->get('s3');
 
         if (empty($s3->bucket) || empty($s3->access_key) || empty($s3->secret_key)) {
             throw new \Exception("S3 settings not found", 404);
@@ -66,7 +68,7 @@ class ClientS3 extends \Common {
             $options['use_path_style_endpoint'] = true;
         }
 
-        $this->client = new S3Client($options);
+        $this->client = $client ?: new S3Client($options);
     }
 
 
@@ -99,6 +101,9 @@ class ClientS3 extends \Common {
 
     /**
      * Проверка наличия бакета
+     *
+     * При ответе 403 метод возвращает true: бакет, скорее всего, существует,
+     * но у текущих учётных данных нет прав на headBucket.
      *
      * @param string|null $bucket - по умолчанию бакет из конфига
      * @return bool
@@ -246,6 +251,38 @@ class ClientS3 extends \Common {
 
 
     /**
+     * Загрузка файла (объекта) из локального файла
+     * Без загрузки в память
+     * @param string      $key
+     * @param string      $path - путь к локальному файлу
+     * @param string|null $contentType
+     * @param string|null $bucket      - по умолчанию бакет из конфига
+     * @return bool
+     * @throws \Exception
+     */
+    public function uploadFile(string $key, string $path, ?string $contentType = null, ?string $bucket = null): bool {
+
+        if ( ! is_file($path) || ! is_readable($path)) {
+            throw new \Exception("Файл не найден или недоступен для чтения: {$path}", 404);
+        }
+
+        $params = [
+            'Bucket'     => $bucket ?: $this->bucket,
+            'Key'        => $key,
+            'SourceFile' => $path,
+        ];
+
+        if ($contentType !== null && $contentType !== '') {
+            $params['ContentType'] = $contentType;
+        }
+
+        $this->client->putObject($params);
+
+        return true;
+    }
+
+
+    /**
      * Получение содержимого файла (объекта)
      *
      * @param string      $key
@@ -269,7 +306,96 @@ class ClientS3 extends \Common {
             throw $e;
         }
 
-        return $object['Body']->getContents();
+        $body = $object['Body']->getContents();
+        $size = strlen($body);
+
+        if (isset($object['ContentLength']) && (int)$object['ContentLength'] !== $size) {
+            throw new \Exception(
+                "Размер в S3 (" . (int)$object['ContentLength'] . ") не совпадает с полученным размером ({$size})"
+            );
+        }
+
+        return $body;
+    }
+
+
+    /**
+     * Получение потока файла (объекта) без загрузки в память
+     *
+     * @param string      $key
+     * @param string|null $bucket - по умолчанию бакет из конфига
+     * @return StreamInterface|null - null, если файла нет
+     * @throws \Exception
+     */
+    public function getStream(string $key, ?string $bucket = null): ?StreamInterface {
+
+        try {
+            $object = $this->client->getObject([
+                'Bucket' => $bucket ?: $this->bucket,
+                'Key'    => $key,
+            ]);
+
+        } catch (S3Exception $e) {
+            if ($this->isNotFound($e)) {
+                return null;
+            }
+
+            throw $e;
+        }
+
+        $body = $object['Body'];
+
+        if ( ! $body instanceof StreamInterface) {
+            throw new \Exception("S3 вернул некорректный поток данных");
+        }
+
+        return $body;
+    }
+
+
+    /**
+     * Скачивание файла (объекта) в локальный файл
+     * Без загрузки в память
+     * @param string      $key
+     * @param string      $path
+     * @param string|null $bucket - по умолчанию бакет из конфига
+     * @return bool - false, если файла нет в S3
+     * @throws \Exception
+     */
+    public function downloadFile(string $key, string $path, ?string $bucket = null): bool {
+
+        $stream = $this->getStream($key, $bucket);
+
+        if ($stream === null) {
+            return false;
+        }
+
+        $handle = fopen($path, 'wb');
+
+        if ($handle === false) {
+            $stream->close();
+            throw new \Exception("Не удалось открыть файл для записи: {$path}", 500);
+        }
+
+        try {
+            while ( ! $stream->eof()) {
+                $chunk = $stream->read(1048576);
+
+                if ($chunk === '') {
+                    break;
+                }
+
+                if (fwrite($handle, $chunk) === false) {
+                    throw new \Exception("Не удалось записать данные в файл: {$path}", 500);
+                }
+            }
+
+        } finally {
+            fclose($handle);
+            $stream->close();
+        }
+
+        return true;
     }
 
 
@@ -337,7 +463,7 @@ class ClientS3 extends \Common {
      */
     public function getPresignedUrl(string $key, int $expires = 3600, ?string $bucket = null): string {
 
-        $expires = max(1, $expires);
+        $expires = min(max(1, $expires), 604800);
 
         $command = $this->client->getCommand('GetObject', [
             'Bucket' => $bucket ?: $this->bucket,
