@@ -758,7 +758,7 @@ JS;
      * @return array<string, mixed>
      */
     private function buildSettings(): array {
-        $enabled = true;
+        $enabled = false;
         $pwa     = $this->cfg('system.pwa');
 
         if ($pwa instanceof \Laminas\Config\Config && $pwa->get('enabled') !== null) {
