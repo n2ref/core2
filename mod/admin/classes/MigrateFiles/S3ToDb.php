@@ -37,10 +37,11 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
             return "Подходящие таблицы *_files не найдены.";
         }
 
-        $lines        = [];
         $totalContent = 0;
         $totalThumb   = 0;
         $totalRows    = 0;
+
+        echo "Подсчёт файлов по таблицам (может занять время):\n";
 
         foreach ($tables as $table) {
             $count = $this->countTableFilesToDb($table);
@@ -49,18 +50,23 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
             $totalThumb   += $count['thumb'];
             $totalRows    += $count['rows'];
 
-            $lines[] = sprintf(
-                "%s: content=%d, thumb=%d",
+            echo sprintf(
+                "%s: content=%d, thumb=%d\n",
                 $table['name'],
                 $count['content'],
                 $count['thumb']
             );
+
+            if (ob_get_level() > 0) {
+                @ob_flush();
+            }
+            flush();
         }
 
         $totalFiles = $totalContent + $totalThumb;
         $estimate   = $this->formatDuration($totalFiles * self::S3_DOWNLOAD_SECONDS_PER_FILE);
 
-        $summary = implode("\n", $lines) . "\n\n"
+        $summary = "\n"
             . "Таблиц: " . count($tables) . "\n"
             . "Строк с файлами: {$totalRows}\n"
             . "Файлов к переносу: {$totalFiles} (content: {$totalContent}, thumb: {$totalThumb})\n"
@@ -281,7 +287,19 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
                     }
 
                 } else {
-                    // content уже в БД — ссылка на S3 больше не нужна
+                    // content уже в БД: если файл есть и в S3, он не перезаписывается,
+                    // а при расхождении размеров выводится ошибка
+                    try {
+                        $this->verifyContentMatchesS3($client, $s3Bucket, $s3Key, $content);
+
+                    } catch (\Exception $e) {
+                        throw new \Exception(
+                            "Ошибка переноса {$table} / {$filename} / content (s3://{$s3Bucket}/{$s3Key}): " . $e->getMessage(),
+                            0,
+                            $e
+                        );
+                    }
+
                     $update['storage'] = null;
                 }
             }
@@ -423,5 +441,35 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
         }
 
         return $body;
+    }
+
+
+    /**
+     * Проверка, что файл, уже находящийся в БД, совпадает по размеру с объектом в S3
+     *
+     * @param ClientS3 $client
+     * @param string   $bucket
+     * @param string   $key
+     * @param string   $content - содержимое файла в БД
+     * @return void
+     * @throws \Exception
+     */
+    private function verifyContentMatchesS3(ClientS3 $client, string $bucket, string $key, string $content): void {
+
+        $info = $client->getFileInfo($key, $bucket);
+
+        if ( ! $info) {
+            // Объекта в S3 нет — файл остаётся только в БД, ссылка снимается
+            return;
+        }
+
+        $dbSize = strlen($content);
+        $s3Size = (int)($info['size'] ?? 0);
+
+        if ($s3Size !== $dbSize) {
+            throw new \Exception(
+                "Файл уже есть в БД, но размер в S3 другой ({$dbSize} байт в БД, {$s3Size} байт в S3)"
+            );
+        }
     }
 }

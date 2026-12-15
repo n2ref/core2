@@ -31,10 +31,11 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
             return "Подходящие таблицы *_files не найдены.";
         }
 
-        $lines        = [];
         $totalContent = 0;
         $totalThumb   = 0;
         $totalRows    = 0;
+
+        echo "Подсчёт файлов по таблицам (может занять время):\n";
 
         foreach ($tables as $table) {
             $count = $this->countTableFiles($table['name'], $table['has_content'], $table['has_thumb']);
@@ -43,18 +44,23 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
             $totalThumb   += $count['thumb'];
             $totalRows    += $count['rows'];
 
-            $lines[] = sprintf(
-                "%s: content=%d, thumb=%d",
+            echo sprintf(
+                "%s: content=%d, thumb=%d\n",
                 $table['name'],
                 $count['content'],
                 $count['thumb']
             );
+
+            if (ob_get_level() > 0) {
+                @ob_flush();
+            }
+            flush();
         }
 
         $totalFiles = $totalContent + $totalThumb;
         $estimate   = $this->formatDuration($totalFiles * self::S3_UPLOAD_SECONDS_PER_FILE);
 
-        $summary = implode("\n", $lines) . "\n\n"
+        $summary = "\n"
             . "Таблиц: " . count($tables) . "\n"
             . "Строк с файлами: {$totalRows}\n"
             . "Файлов к выгрузке: {$totalFiles} (content: {$totalContent}, thumb: {$totalThumb})\n"
@@ -331,11 +337,23 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
 
         $info = $client->getFileInfo($key, $bucket);
 
-        if ( ! $info || $info['size'] !== $size) {
-            $client->writeFile($key, $body, null, $bucket);
-            $info = $client->getFileInfo($key, $bucket);
+        if ($info) {
+            $s3Size = (int)($info['size'] ?? 0);
+
+            if ($s3Size === $size) {
+                // Файл уже есть в S3 и совпадает по размеру — считаем его переданным
+                return;
+            }
+
+            throw new \Exception(
+                "Файл s3://{$bucket}/{$key} уже существует в S3 с другим размером " .
+                "({$s3Size} байт, ожидается {$size} байт)"
+            );
         }
 
+        $client->writeFile($key, $body, null, $bucket);
+
+        $info         = $client->getFileInfo($key, $bucket);
         $uploadedSize = (int)($info['size'] ?? 0);
 
         if ($uploadedSize !== $size) {
