@@ -14,7 +14,7 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
     /**
      * Примерное время загрузки одного файла в S3 (сек)
      */
-    private const S3_UPLOAD_SECONDS_PER_FILE = 0.1;
+    private const S3_UPLOAD_SECONDS_PER_FILE = 0.2;
 
 
     /**
@@ -210,6 +210,10 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
         $counter = 0;
 
         while (true) {
+            if ($lastId > 0) {
+                usleep(self::FILE_DELAY_MICROSECONDS);
+            }
+
             $row = $this->db->fetchRow(
                 "SELECT {$select}
                    FROM {$quotedTable}

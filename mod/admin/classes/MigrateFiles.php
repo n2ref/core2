@@ -18,6 +18,11 @@ abstract class MigrateFiles extends \Common {
      */
     protected const S3_THUMB_SUFFIX = '_thumb';
 
+    /**
+     * Пауза между обработкой файлов при миграции (микросекунды)
+     */
+    protected const FILE_DELAY_MICROSECONDS = 25_000;
+
 
     /**
      * Подсчёт файлов и вывод примерного времени переноса

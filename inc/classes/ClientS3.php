@@ -61,6 +61,10 @@ class ClientS3 extends \Common {
                 'key'    => (string)$s3->access_key,
                 'secret' => (string)$s3->secret_key,
             ],
+            'retries'     => [
+                'mode'         => 'adaptive',
+                'max_attempts' => 5,
+            ],
         ];
 
         if ( ! empty($s3->host)) {
@@ -114,7 +118,9 @@ class ClientS3 extends \Common {
         $bucket = $bucket ?: $this->bucket;
 
         try {
-            $this->client->headBucket(['Bucket' => $bucket]);
+            $this->executeWithRetry(function () use ($bucket) {
+                return $this->client->headBucket(['Bucket' => $bucket]);
+            });
 
             return true;
 
@@ -205,10 +211,14 @@ class ClientS3 extends \Common {
     public function fileExists(string $key, ?string $bucket = null): bool {
 
         try {
-            $this->client->headObject([
-                'Bucket' => $bucket ?: $this->bucket,
-                'Key'    => $key,
-            ]);
+            $bucket = $bucket ?: $this->bucket;
+
+            $this->executeWithRetry(function () use ($bucket, $key) {
+                return $this->client->headObject([
+                    'Bucket' => $bucket,
+                    'Key'    => $key,
+                ]);
+            });
 
             return true;
 
@@ -244,7 +254,9 @@ class ClientS3 extends \Common {
             $params['ContentType'] = $contentType;
         }
 
-        $this->client->putObject($params);
+        $this->executeWithRetry(function () use ($params) {
+            return $this->client->putObject($params);
+        });
 
         return true;
     }
@@ -276,7 +288,9 @@ class ClientS3 extends \Common {
             $params['ContentType'] = $contentType;
         }
 
-        $this->client->putObject($params);
+        $this->executeWithRetry(function () use ($params) {
+            return $this->client->putObject($params);
+        });
 
         return true;
     }
@@ -292,11 +306,15 @@ class ClientS3 extends \Common {
      */
     public function getContent(string $key, ?string $bucket = null): ?string {
 
+        $bucket = $bucket ?: $this->bucket;
+
         try {
-            $object = $this->client->getObject([
-                'Bucket' => $bucket ?: $this->bucket,
-                'Key'    => $key,
-            ]);
+            $object = $this->executeWithRetry(function () use ($bucket, $key) {
+                return $this->client->getObject([
+                    'Bucket' => $bucket,
+                    'Key'    => $key,
+                ]);
+            });
 
         } catch (S3Exception $e) {
             if ($this->isNotFound($e)) {
@@ -329,11 +347,15 @@ class ClientS3 extends \Common {
      */
     public function getStream(string $key, ?string $bucket = null): ?StreamInterface {
 
+        $bucket = $bucket ?: $this->bucket;
+
         try {
-            $object = $this->client->getObject([
-                'Bucket' => $bucket ?: $this->bucket,
-                'Key'    => $key,
-            ]);
+            $object = $this->executeWithRetry(function () use ($bucket, $key) {
+                return $this->client->getObject([
+                    'Bucket' => $bucket,
+                    'Key'    => $key,
+                ]);
+            });
 
         } catch (S3Exception $e) {
             if ($this->isNotFound($e)) {
@@ -412,10 +434,12 @@ class ClientS3 extends \Common {
         $bucket = $bucket ?: $this->bucket;
 
         try {
-            $head = $this->client->headObject([
-                'Bucket' => $bucket,
-                'Key'    => $key,
-            ]);
+            $head = $this->executeWithRetry(function () use ($bucket, $key) {
+                return $this->client->headObject([
+                    'Bucket' => $bucket,
+                    'Key'    => $key,
+                ]);
+            });
 
         } catch (S3Exception $e) {
             if ($this->isNotFound($e)) {
@@ -545,11 +569,15 @@ class ClientS3 extends \Common {
      */
     public function deleteFile(string $key, ?string $bucket = null): bool {
 
+        $bucket = $bucket ?: $this->bucket;
+
         try {
-            $this->client->deleteObject([
-                'Bucket' => $bucket ?: $this->bucket,
-                'Key'    => $key,
-            ]);
+            $this->executeWithRetry(function () use ($bucket, $key) {
+                return $this->client->deleteObject([
+                    'Bucket' => $bucket,
+                    'Key'    => $key,
+                ]);
+            });
 
         } catch (S3Exception $e) {
             if ( ! $this->isNotFound($e)) {
@@ -628,5 +656,68 @@ class ClientS3 extends \Common {
 
         return $e->getStatusCode() === 404 ||
             in_array($e->getAwsErrorCode(), $errorCodes, true);
+    }
+
+
+    /**
+     * Выполнение операции S3 с повторами при временных ошибках
+     *
+     * @param callable $operation
+     * @return mixed
+     * @throws \Throwable
+     */
+    private function executeWithRetry(callable $operation): mixed {
+
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return $operation();
+
+            } catch (\Throwable $e) {
+                if ($attempt >= 5 || ! $this->isRetryable($e)) {
+                    throw $e;
+                }
+
+                $delay = min(30, 2 ** $attempt);
+                $delay += random_int(0, 500) / 1000;
+
+                usleep((int)round($delay * 1_000_000));
+            }
+        }
+    }
+
+
+    /**
+     * Проверка, что ошибку S3 можно повторить
+     *
+     * @param \Throwable $e
+     * @return bool
+     */
+    private function isRetryable(\Throwable $e): bool {
+
+        if ($e instanceof S3Exception) {
+            $status = (int)$e->getStatusCode();
+            $code   = (string)$e->getAwsErrorCode();
+
+            if (in_array($status, [429, 500, 502, 503, 504], true) ||
+                in_array($code, [
+                    'SlowDown',
+                    'Throttling',
+                    'ThrottlingException',
+                    'TooManyRequestsException',
+                    'RequestLimitExceeded',
+                    'ServiceUnavailable',
+                    'InternalError',
+                    'RequestTimeout',
+                    'RequestTimeoutException',
+                ], true)
+            ) {
+                return true;
+            }
+        }
+
+        return (bool)preg_match(
+            '/slow down|throttl|too many requests|rate limit|timed? out|timeout|temporarily unavailable|connection reset/i',
+            $e->getMessage()
+        );
     }
 }
