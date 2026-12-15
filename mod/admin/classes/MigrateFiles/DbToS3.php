@@ -38,6 +38,9 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
         echo "Подсчёт файлов по таблицам (может занять время):\n";
 
         foreach ($tables as $table) {
+
+            echo "{$table['name']}: ";
+
             $count = $this->countTableFiles($table['name'], $table['has_content'], $table['has_thumb']);
 
             $totalContent += $count['content'];
@@ -45,8 +48,7 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
             $totalRows    += $count['rows'];
 
             echo sprintf(
-                "%s: content=%d, thumb=%d\n",
-                $table['name'],
+                "content=%d, thumb=%d\n",
                 $count['content'],
                 $count['thumb']
             );
@@ -73,17 +75,18 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
 
         return $summary . "\n\n"
             . "Для запуска выгрузки выполните:\n"
-            . "php cli.php --module admin --action migrateFilesDbToS3 --param 1";
+            . "php cli.php --module admin --action migrateFilesDbToS3 --param migrate\n"
+            . "php cli.php --module admin --action migrateFilesDbToS3 --param migrate_force";
     }
 
 
     /**
      * Перенос файлов в S3
-     *
+     * @param bool $is_force
      * @return string
      * @throws \Exception
      */
-    public function migrateFiles(): string {
+    public function migrateFiles(bool $is_force = false): string {
 
         if ( ! $this->config->s3) {
             throw new \Exception("S3 settings not found");
@@ -100,11 +103,13 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
 
         $client->ensureBucket($bucket);
 
+        $totalFiles = 0;
+
         foreach ($tables as $table) {
-            $this->migrateTableToS3($client, $bucket, $table);
+            $totalFiles += $this->migrateTableToS3($client, $bucket, $table, $is_force);
         }
 
-        return 'OK';
+        return "Файлов перенесено: {$totalFiles}";
     }
 
 
@@ -127,13 +132,13 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
         $thumbExpr    = '0';
 
         if ($hasContent) {
-            $conditions[] = "OCTET_LENGTH({$contentCol}) > 0";
-            $contentExpr  = "SUM(CASE WHEN OCTET_LENGTH({$contentCol}) > 0 THEN 1 ELSE 0 END)";
+            $conditions[] = "({$contentCol} IS NOT NULL AND {$contentCol} <> '')";
+            $contentExpr  = "SUM(CASE WHEN {$contentCol} IS NOT NULL AND {$contentCol} <> '' THEN 1 ELSE 0 END)";
         }
 
         if ($hasThumb) {
-            $conditions[] = "OCTET_LENGTH({$thumbCol}) > 0";
-            $thumbExpr    = "SUM(CASE WHEN OCTET_LENGTH({$thumbCol}) > 0 THEN 1 ELSE 0 END)";
+            $conditions[] = "({$thumbCol} IS NOT NULL AND {$thumbCol} <> '')";
+            $thumbExpr    = "SUM(CASE WHEN {$thumbCol} IS NOT NULL AND {$thumbCol} <> '' THEN 1 ELSE 0 END)";
         }
 
         $where = implode(' OR ', $conditions);
@@ -156,14 +161,15 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
 
     /**
      * Перенос файлов одной таблицы в S3
-     *
      * @param ClientS3 $client
      * @param string   $bucket
      * @param array    $tableInfo
+     * @param bool     $is_force
      * @return int
+     * @throws \Zend_Db_Adapter_Exception
      * @throws \Exception
      */
-    private function migrateTableToS3(ClientS3 $client, string $bucket, array $tableInfo): int {
+    private function migrateTableToS3(ClientS3 $client, string $bucket, array $tableInfo, bool $is_force = false): int {
 
         $table       = $tableInfo['name'];
         $hasContent  = $tableInfo['has_content'];
@@ -251,18 +257,28 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
                     $marker = "S3|{$bucket}|{$key}";
 
                     if (strlen($marker) > 255) {
-                        throw new \Exception("Слишком длинное значение storage для {$table} / {$filename}: {$marker}");
+                        $error_message = "Слишком длинное значение storage для {$table} / {$filename}: {$marker}";
+
+                        if ($is_force) {
+                            echo "{$error_message}\n";
+                            continue;
+                        }
+
+                        throw new \Exception($error_message);
                     }
                 }
 
                 try {
                     $this->putObjectWithVerify($client, $bucket, $key, $content);
                 } catch (\Exception $e) {
-                    throw new \Exception(
-                        "Ошибка выгрузки {$table} / {$filename} / content (s3://{$bucket}/{$key}): " . $e->getMessage(),
-                        0,
-                        $e
-                    );
+                    $error_message = "Ошибка выгрузки {$table} / {$filename} / content (s3://{$bucket}/{$key}): " . $e->getMessage();
+
+                    if ($is_force) {
+                        echo "{$error_message}\n";
+                        continue;
+                    }
+
+                    throw new \Exception($error_message, 0, $e);
                 }
 
                 $update = ['content' => null];
@@ -271,11 +287,22 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
                     $update['storage'] = $marker;
                 }
 
-                $this->db->update(
-                    $table,
-                    $update,
-                    $this->db->quoteInto("{$idCol} = ?", $row['id'])
-                );
+                try {
+                    $this->db->update(
+                        $table,
+                        $update,
+                        $this->db->quoteInto("{$idCol} = ?", $row['id'])
+                    );
+                } catch (\Zend_Db_Adapter_Exception $e) {
+                    $error_message = "Ошибка обновления {$table} / {$filename} / content: " . $e->getMessage();
+
+                    if ($is_force) {
+                        echo "{$error_message}\n";
+                        continue;
+                    }
+
+                    throw $e;
+                }
 
                 echo "{$table}\t{$filename}\tcontent\ts3://{$bucket}/{$key}\n";
                 $counter++;
@@ -287,11 +314,14 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
                 try {
                     $this->putObjectWithVerify($client, $bucket, $key, $thumb);
                 } catch (\Exception $e) {
-                    throw new \Exception(
-                        "Ошибка выгрузки {$table} / {$filename} / thumb (s3://{$bucket}/{$key}): " . $e->getMessage(),
-                        0,
-                        $e
-                    );
+                    $error_message = "Ошибка выгрузки {$table} / {$filename} / thumb (s3://{$bucket}/{$key}): " . $e->getMessage();
+
+                    if ($is_force) {
+                        echo "{$error_message}\n";
+                        continue;
+                    }
+
+                    throw new \Exception($error_message, 0, $e);
                 }
 
                 $update = ['thumb' => null];
@@ -302,11 +332,22 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
                     $update['hash'] = md5($thumb);
                 }
 
-                $this->db->update(
-                    $table,
-                    $update,
-                    $this->db->quoteInto("{$idCol} = ?", $row['id'])
-                );
+                try {
+                    $this->db->update(
+                        $table,
+                        $update,
+                        $this->db->quoteInto("{$idCol} = ?", $row['id'])
+                    );
+                } catch (\Zend_Db_Adapter_Exception $e) {
+                    $error_message = "Ошибка обновления {$table} / {$filename} / thumb: " . $e->getMessage();
+
+                    if ($is_force) {
+                        echo "{$error_message}\n";
+                        continue;
+                    }
+
+                    throw $e;
+                }
 
                 echo "{$table}\t{$filename}\tthumb\ts3://{$bucket}/{$key}\n";
                 $counter++;

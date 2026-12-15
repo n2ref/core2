@@ -29,10 +29,10 @@ abstract class MigrateFiles extends \Common {
 
     /**
      * Перенос файлов
-     *
+     * @param bool $is_force
      * @return string
      */
-    abstract public function migrateFiles(): string;
+    abstract public function migrateFiles(bool $is_force = false): string;
 
 
     /**

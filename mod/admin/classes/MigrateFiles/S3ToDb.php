@@ -44,6 +44,8 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
         echo "Подсчёт файлов по таблицам (может занять время):\n";
 
         foreach ($tables as $table) {
+            echo "{$table['name']}: ";
+
             $count = $this->countTableFilesToDb($table);
 
             $totalContent += $count['content'];
@@ -51,8 +53,7 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
             $totalRows    += $count['rows'];
 
             echo sprintf(
-                "%s: content=%d, thumb=%d\n",
-                $table['name'],
+                "content=%d, thumb=%d\n",
                 $count['content'],
                 $count['thumb']
             );
@@ -79,17 +80,18 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
 
         return $summary . "\n\n"
             . "Для запуска переноса выполните:\n"
-            . "php cli.php --module admin --action migrateFilesS3ToDb --param 1";
+            . "php cli.php --module admin --action migrateFilesS3ToDb --param migrate\n"
+            . "php cli.php --module admin --action migrateFilesS3ToDb --param migrate_force";
     }
 
 
     /**
      * Перенос файлов из S3 в БД
-     *
+     * @param bool $is_force
      * @return string
      * @throws \Exception
      */
-    public function migrateFiles(): string {
+    public function migrateFiles(bool $is_force = false): string {
 
         if ( ! $this->config->s3) {
             throw new \Exception("S3 settings not found");
@@ -105,16 +107,17 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
         $bucket = $client->getBucket();
 
         $this->missingCount = 0;
+        $totalFiles         = 0;
 
         foreach ($tables as $table) {
-            $this->migrateTableToDb($client, $bucket, $table);
+            $totalFiles += $this->migrateTableToDb($client, $bucket, $table, $is_force);
         }
 
         if ($this->missingCount > 0) {
             echo "\nНе удалось перенести файлов (нет в S3): {$this->missingCount}\n";
         }
 
-        return 'OK';
+        return "Файлов перенесено: {$totalFiles}";
     }
 
 
@@ -172,14 +175,15 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
 
     /**
      * Перенос файлов одной таблицы из S3 в БД
-     *
      * @param ClientS3 $client
      * @param string   $bucket
      * @param array    $tableInfo
+     * @param bool     $is_force
      * @return int
+     * @throws \Zend_Db_Adapter_Exception
      * @throws \Exception
      */
-    private function migrateTableToDb(ClientS3 $client, string $bucket, array $tableInfo): int {
+    private function migrateTableToDb(ClientS3 $client, string $bucket, array $tableInfo, bool $is_force = false): int {
 
         $table      = $tableInfo['name'];
         $hasContent = $tableInfo['has_content'];
@@ -262,15 +266,20 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
                 $s3Key    = $storageData['key'];
 
                 if ($content === '') {
+                    $contentBody = null;
+
                     try {
                         $contentBody = $this->getObjectBody($client, $s3Bucket, $s3Key);
 
                     } catch (\Exception $e) {
-                        throw new \Exception(
-                            "Ошибка переноса {$table} / {$filename} / content (s3://{$s3Bucket}/{$s3Key}): " . $e->getMessage(),
-                            0,
-                            $e
-                        );
+                        $error_message = "Ошибка переноса {$table} / {$filename} / content (s3://{$s3Bucket}/{$s3Key}): " . $e->getMessage();
+
+                        if ($is_force) {
+                            echo "{$error_message}\n";
+                            continue;
+                        }
+
+                        throw new \Exception($error_message, 0, $e);
                     }
 
                     if ($contentBody === null) {
@@ -293,11 +302,13 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
                         $this->verifyContentMatchesS3($client, $s3Bucket, $s3Key, $content);
 
                     } catch (\Exception $e) {
-                        throw new \Exception(
-                            "Ошибка переноса {$table} / {$filename} / content (s3://{$s3Bucket}/{$s3Key}): " . $e->getMessage(),
-                            0,
-                            $e
-                        );
+                        $error_message = "Ошибка переноса {$table} / {$filename} / content (s3://{$s3Bucket}/{$s3Key}): " . $e->getMessage();
+
+                        if ($is_force) {
+                            echo "{$error_message}\n";
+                        } else {
+                            throw new \Exception($error_message, 0, $e);
+                        }
                     }
 
                     $update['storage'] = null;
@@ -315,15 +326,19 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
                         $s3Key    = "{$table}/{$row['refid']}/{$hash}" . self::S3_THUMB_SUFFIX;
                     }
 
+                    $thumbBody = null;
+
                     try {
                         $thumbBody = $this->getObjectBody($client, $s3Bucket, $s3Key);
 
                     } catch (\Exception $e) {
-                        throw new \Exception(
-                            "Ошибка переноса {$table} / {$filename} / thumb (s3://{$s3Bucket}/{$s3Key}): " . $e->getMessage(),
-                            0,
-                            $e
-                        );
+                        $error_message = "Ошибка переноса {$table} / {$filename} / thumb (s3://{$s3Bucket}/{$s3Key}): " . $e->getMessage();
+
+                        if ($is_force) {
+                            echo "{$error_message}\n";
+                        } else {
+                            throw new \Exception($error_message, 0, $e);
+                        }
                     }
 
                     if ($thumbBody !== null) {
@@ -335,22 +350,35 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
             }
 
             if ( ! empty($update)) {
-                $this->db->update(
-                    $table,
-                    $update,
-                    $this->db->quoteInto("{$idCol} = ?", $row['id'])
-                );
+                try {
+                    $this->db->update(
+                        $table,
+                        $update,
+                        $this->db->quoteInto("{$idCol} = ?", $row['id'])
+                    );
+                } catch (\Zend_Db_Adapter_Exception $e) {
+                    $error_message = "Ошибка обновления {$table} / {$filename}: " . $e->getMessage();
+
+                    if ($is_force) {
+                        echo "{$error_message}\n";
+                        continue;
+                    }
+
+                    throw $e;
+                }
 
                 foreach ($deleteObjects as $object) {
                     try {
                         $client->deleteFile($object['key'], $object['bucket']);
 
                     } catch (\Exception $e) {
-                        throw new \Exception(
-                            "Ошибка удаления из S3 s3://{$object['bucket']}/{$object['key']} для {$table} / {$filename}: " . $e->getMessage(),
-                            0,
-                            $e
-                        );
+                        $error_message = "Ошибка удаления из S3 s3://{$object['bucket']}/{$object['key']} для {$table} / {$filename}: " . $e->getMessage();
+
+                        if ($is_force) {
+                            echo "{$error_message}\n";
+                        } else {
+                            throw new \Exception($error_message, 0, $e);
+                        }
                     }
                 }
             }
@@ -394,7 +422,7 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
         $contentCond = null;
 
         if ($hasContent && $hasStorage) {
-            $contentCond = "({$storageCol} LIKE 'S3|%' AND ({$contentCol} IS NULL OR OCTET_LENGTH({$contentCol}) = 0))";
+            $contentCond = "({$storageCol} LIKE 'S3|%' AND ({$contentCol} IS NULL OR {$contentCol} = ''))";
         }
 
         $thumbCond = null;
@@ -408,7 +436,7 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
 
             $sources[] = "({$hashCol} IS NOT NULL AND {$hashCol} <> '')";
 
-            $thumbCond = "({$thumbCol} IS NULL OR OCTET_LENGTH({$thumbCol}) = 0) AND (" . implode(' OR ', $sources) . ")";
+            $thumbCond = "(({$thumbCol} IS NULL OR {$thumbCol} = '') AND (" . implode(' OR ', $sources) . "))";
 
             if ($hasType) {
                 $thumbCond = "({$thumbCond}) AND {$typeCol} LIKE 'image/%'";

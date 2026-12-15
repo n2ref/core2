@@ -26,24 +26,22 @@ class ModAdminCli extends Common {
 
     /**
      * Перенос файлов из таблиц *_files в S3.
-     *
      * Без параметра показывает список таблиц, количество файлов и примерное время.
      * Для запуска выгрузки нужно передать параметр: --param 1
-     *
-     * @param mixed $upload
+     * @param string $migrate_level (migrate, migrate_force)
      * @return string
      * @no_cron
      */
-    public function migrateFilesDbToS3(string|bool $upload = false): string {
-
-        $upload = (bool)$upload;
+    public function migrateFilesDbToS3(string $migrate_level = ''): string {
 
         try {
             $migrate = new \Core2\Mod\Admin\MigrateFiles\DbToS3();
 
-            return $upload
-                ? $migrate->migrateFiles()
-                : $migrate->countFiles();
+            switch ($migrate_level) {
+                case 'migrate':       return $migrate->migrateFiles(); break;
+                case 'migrate_force': return $migrate->migrateFiles(true); break;
+                default:              return $migrate->countFiles(); break;
+            }
 
         } catch (\Throwable $e) {
             echo "ERROR: " . $e->getMessage() . "\n";
@@ -55,24 +53,23 @@ class ModAdminCli extends Common {
 
     /**
      * Перенос файлов из S3 в таблицы *_files.
-     *
      * Без параметра показывает список таблиц, количество файлов и примерное время.
      * Для запуска переноса нужно передать параметр: --param 1
-     *
-     * @param string|bool $download
+     * @param string $migrate_level (migrate, migrate_force)
      * @return string
      * @no_cron
      */
-    public function migrateFilesS3ToDb(string|bool $download = false): string {
-
-        $download = (bool)$download;
+    public function migrateFilesS3ToDb(string $migrate_level = ''): string {
 
         try {
             $migrate = new \Core2\Mod\Admin\MigrateFiles\S3ToDb();
 
-            return $download
-                ? $migrate->migrateFiles()
-                : $migrate->countFiles();
+            switch ($migrate_level) {
+                case 'migrate':       return $migrate->migrateFiles(); break;
+                case 'migrate_force': return $migrate->migrateFiles(true); break;
+                default:              return $migrate->countFiles(); break;
+            }
+
 
         } catch (\Throwable $e) {
             echo "ERROR: " . $e->getMessage() . "\n";
