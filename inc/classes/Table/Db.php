@@ -650,6 +650,7 @@ class Db extends Table {
 
                                     $select->addWhere($where);
                                 }
+
                             } else {
                                 if ( ! empty($search_value[0]) && empty($search_value[1])) {
                                     $quoted_value = $db->quote($search_value[0]);

@@ -519,27 +519,27 @@ class SessionStore extends Db {
         $key = $this->indexKey();
 
         for ($i = 0; $i < 5; $i++) {
-            $cas  = 0;
-            $list = $mc->get($key, null, $cas);
+            $result = $mc->get($key, null, \Memcached::GET_EXTENDED);
 
-            if ($list === false) {
+            if ($result === false) {
                 if ($mc->add($key, [$id], self::TTL)) {
                     return;
                 }
                 continue;
             }
 
-            if ( ! is_array($list)) {
-                $list = [];
-            }
+            $list = (is_array($result) && isset($result['value']) && is_array($result['value']))
+                ? $result['value']
+                : [];
 
             if (in_array($id, $list, true)) {
                 return;
             }
 
             $list[] = $id;
+            $cas    = $result['cas'] ?? null;
 
-            if ($mc->cas($cas, $key, $list, self::TTL)) {
+            if ($cas !== null ? $mc->cas($cas, $key, $list, self::TTL) : $mc->set($key, $list, self::TTL)) {
                 return;
             }
         }
@@ -556,12 +556,15 @@ class SessionStore extends Db {
         $key = $this->indexKey();
 
         for ($i = 0; $i < 5; $i++) {
-            $cas  = 0;
-            $list = $mc->get($key, null, $cas);
+            $result = $mc->get($key, null, \Memcached::GET_EXTENDED);
 
-            if ($list === false || ! is_array($list)) {
+            if ($result === false) {
                 return;
             }
+
+            $list = (is_array($result) && isset($result['value']) && is_array($result['value']))
+                ? $result['value']
+                : [];
 
             $pos = array_search($id, $list, true);
 
@@ -570,8 +573,9 @@ class SessionStore extends Db {
             }
 
             array_splice($list, $pos, 1);
+            $cas = $result['cas'] ?? null;
 
-            if ($mc->cas($cas, $key, $list, self::TTL)) {
+            if ($cas !== null ? $mc->cas($cas, $key, $list, self::TTL) : $mc->set($key, $list, self::TTL)) {
                 return;
             }
         }

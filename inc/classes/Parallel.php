@@ -17,7 +17,7 @@ class Parallel extends Db {
      * @param array|null $options
      * @throws \Zend_Exception
      */
-    public function __construct(?array $options = null) {
+    public function __construct(array $options = []) {
         parent::__construct();
 
         if ( ! empty($options['pool_size'])) {

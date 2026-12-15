@@ -35,7 +35,20 @@ class Pwa
     /** @var array<string, mixed> */
     private array $settings = [];
 
-    public function __construct() {
+    private static $manifest = ['manifest.webmanifest', 'manifest.json'];
+    private static $sw       = ['service-worker.js', 'sw.js', 'service-worker'];
+    private static $offline  = ['offline.html', 'offline'];
+
+    private $route = [];
+
+    public function __construct(array $route = []) {
+        $module = isset($route['module']) ? strtolower((string) $route['module']) : '';
+        $api    = isset($route['api'])    ? strtolower((string) $route['api'])    : '';
+        if ($api !== 'pwa' && !in_array($module, array_merge(self::$manifest, self::$sw, self::$offline))) {
+            return $this;
+        }
+
+        $this->route = $route;
         $registry = Registry::getInstance();
         $config   = $registry->isRegistered('config') ? $registry->get('config') : null;
         $core_config   = $registry->isRegistered('core_config') ? $registry->get('core_config') : null;
@@ -55,36 +68,30 @@ class Pwa
     /**
      * Отдаёт ответ для PWA маршрутов (manifest, service worker, offline, иконки).
      *
-     * @param array<string, mixed> $route
      * @return string|null null если маршрут не относится к PWA
      */
-    public function dispatch(array $route): ?string {
+    public function dispatch(): ?string {
         if (empty($this->settings['enabled'])) {
             return null;
         }
 
-        $module = isset($route['module']) ? strtolower((string) $route['module']) : '';
-        $api    = isset($route['api'])    ? strtolower((string) $route['api'])    : '';
-        $action = isset($route['action']) ? strtolower((string) $route['action']) : '';
+        $module = isset($this->route['module']) ? strtolower((string) $this->route['module']) : '';
+        $api    = isset($this->route['api'])    ? strtolower((string) $this->route['api'])    : '';
 
-        if (in_array($module, ['manifest.webmanifest', 'manifest.json'], true)) {
+        if (in_array($module, self::$manifest, true)) {
             return $this->manifestResponse();
         }
 
-        if (in_array($module, ['service-worker.js', 'sw.js', 'service-worker'], true)) {
+        if (in_array($module, self::$sw, true)) {
             return $this->serviceWorkerResponse();
         }
 
-        if (in_array($module, ['offline.html', 'offline'], true)) {
+        if (in_array($module, self::$offline, true)) {
             return $this->offlineResponse();
         }
 
         if ($api === 'pwa') {
-            if ($action === 'reset') {
-                return $this->resetResponse();
-            }
-
-            return $this->iconResponse($action);
+            return $this->iconResponse($this->route['action'] ?? '');
         }
 
         return null;
@@ -241,15 +248,6 @@ class Pwa
      */
     private function getInstallScript(): string {
         return <<<'JS'
-try {
-    var core2PwaUrl = new URL(window.location.href);
-
-    if (core2PwaUrl.searchParams.has("__core2_pwa_bypass")) {
-        core2PwaUrl.searchParams.delete("__core2_pwa_bypass");
-        window.history.replaceState(null, "", core2PwaUrl.pathname + core2PwaUrl.search + core2PwaUrl.hash);
-    }
-} catch (e) {}
-
 if (!("serviceWorker" in navigator)) {
     return;
 }
@@ -412,7 +410,6 @@ JS;
 /* Core2 PWA service worker (v{$version}) */
 const CACHE_NAME = 'core2-pwa-v{$version}';
 const OFFLINE_URL = '{$base}offline.html';
-const CERT_BYPASS_PARAM = '__core2_pwa_bypass';
 const PRECACHE_URLS = [
     '{$base}manifest.webmanifest',
     '{$base}offline.html',
@@ -462,12 +459,6 @@ self.addEventListener('fetch', (event) => {
     }
 
     if (request.mode === 'navigate') {
-        if (url.searchParams.get(CERT_BYPASS_PARAM) === '1') {
-            // Не перехватываем переход: браузер сам покажет предупреждение о
-            // недействительном сертификате и даст пользователю выбор.
-            return;
-        }
-
         event.respondWith(
             fetch(request).catch(() =>
                 caches.match(OFFLINE_URL).then((response) => response || caches.match(request))
@@ -563,191 +554,16 @@ JS;
         $bg   = htmlspecialchars((string) $this->settings['background_color'], ENT_QUOTES, 'UTF-8');
         $fg   = htmlspecialchars((string) $this->settings['theme_color'], ENT_QUOTES, 'UTF-8');
 
-        $json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES |
-            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
-        $name_js = (string) json_encode((string) $this->settings['name'], $json_flags);
-        $base_js = (string) json_encode($this->base, $json_flags);
-
-        return <<<HTML
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{$name}</title>
-<style>
-html,body{height:100%;margin:0}
-body{display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:{$bg};color:#333}
-.box{max-width:460px;text-align:center;padding:24px}
-.box h1{margin:0 0 10px;font-size:20px}
-.box p{margin:0 0 12px;color:#777;line-height:1.45}
-.box .hint{font-size:13px;color:#999}
-.actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:20px}
-button{border:0;border-radius:8px;padding:10px 22px;font-size:15px;cursor:pointer}
-.primary{background:{$fg};color:#fff}
-.secondary{background:transparent;border:1px solid {$fg};color:{$fg}}
-</style>
-</head>
-<body>
-<div class="box">
-    <h1>{$name}</h1>
-    <p id="core2-pwa-message" aria-live="polite">Не удалось подключиться к серверу</p>
-    <p id="core2-pwa-hint" class="hint"></p>
-    <div class="actions">
-        <button id="core2-pwa-retry" class="primary" type="button">Повторить</button>
-        <button id="core2-pwa-bypass" class="secondary" type="button" hidden>Продолжить в небезопасном режиме</button>
-    </div>
-</div>
-<script>
-(function () {
-    var APP_NAME = {$name_js};
-    var BASE = {$base_js};
-    var BYPASS_PARAM = "__core2_pwa_bypass";
-    var message = document.getElementById("core2-pwa-message");
-    var hint = document.getElementById("core2-pwa-hint");
-    var retry = document.getElementById("core2-pwa-retry");
-    var bypass = document.getElementById("core2-pwa-bypass");
-
-    function applyState() {
-        var online = navigator.onLine !== false;
-
-        document.title = APP_NAME;
-
-        if (!online) {
-            message.textContent = "Нет подключения к интернету";
-            hint.textContent = "Проверьте подключение к интернету и повторите попытку.";
-            bypass.hidden = true;
-        } else {
-            message.textContent = "Не удалось установить защищённое соединение";
-            hint.textContent = "Сервер не отвечает. Возможно, истёк срок действия SSL-сертификата или сертификат недействителен. При продолжении браузер покажет предупреждение и позволит открыть сайт.";
-            bypass.hidden = false;
-        }
-    }
-
-    function buildTarget() {
-        try {
-            var current = new URL(window.location.href);
-            var path = current.pathname.replace(/\/+$/, "");
-            var target = current;
-
-            if (path.endsWith("/offline") || path.endsWith("/offline.html")) {
-                target = new URL(BASE, window.location.origin);
-            }
-
-            target.searchParams.set(BYPASS_PARAM, "1");
-            return target.toString();
-        } catch (e) {
-            return window.location.href;
-        }
-    }
-
-    retry.addEventListener("click", function () {
-        window.location.reload();
-    });
-
-    bypass.addEventListener("click", function () {
-        window.location.replace(buildTarget());
-    });
-
-    window.addEventListener("online", applyState);
-    window.addEventListener("offline", applyState);
-    document.addEventListener("visibilitychange", function () {
-        if (!document.hidden) {
-            applyState();
-        }
-    });
-
-    applyState();
-})();
-</script>
-</body>
-</html>
-HTML;
-    }
-
-
-    /**
-     * Аварийный сброс service worker и кэша на клиенте.
-     *
-     * Доступен по /api/pwa/reset: старый service worker не перехватывает пути,
-     * содержащие /api/, поэтому страницу можно открыть даже тогда, когда
-     * обновить service worker через невалидный сертификат невозможно.
-     */
-    private function resetResponse(): string {
-        header('Content-Type: text/html; charset=utf-8');
-        header('Cache-Control: no-store, must-revalidate');
-
-        $name = htmlspecialchars((string) $this->settings['name'], ENT_QUOTES, 'UTF-8');
-        $bg   = htmlspecialchars((string) $this->settings['background_color'], ENT_QUOTES, 'UTF-8');
-        $fg   = htmlspecialchars((string) $this->settings['theme_color'], ENT_QUOTES, 'UTF-8');
-
-        $json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES |
-            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
-        $base_js = (string) json_encode($this->base, $json_flags);
-
-        return <<<HTML
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{$name}</title>
-<style>
-html,body{height:100%;margin:0}
-body{display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:{$bg};color:#333}
-.box{max-width:460px;text-align:center;padding:24px}
-.box h1{margin:0 0 12px;font-size:20px}
-.box p{margin:0 0 18px;color:#777;line-height:1.45}
-button{border:0;border-radius:8px;padding:10px 22px;font-size:15px;cursor:pointer;background:{$fg};color:#fff}
-</style>
-</head>
-<body>
-<div class="box">
-    <h1>{$name}</h1>
-    <p id="core2-pwa-reset-status" aria-live="polite">Сбрасываем service worker и кэш приложения...</p>
-    <button id="core2-pwa-reset-open" type="button" hidden>Открыть сайт заново</button>
-</div>
-<script>
-(function () {
-    var BASE = {$base_js};
-    var status = document.getElementById("core2-pwa-reset-status");
-    var open = document.getElementById("core2-pwa-reset-open");
-
-    open.addEventListener("click", function () {
-        var win = window.open(BASE, "_blank");
-
-        if (!win) {
-            window.location.replace(BASE);
-        }
-    });
-
-    Promise.all([
-        navigator.serviceWorker && navigator.serviceWorker.getRegistrations
-            ? navigator.serviceWorker.getRegistrations().then(function (regs) {
-                return Promise.all(regs.map(function (reg) {
-                    return reg.unregister();
-                }));
-            })
-            : Promise.resolve(),
-        window.caches && caches.keys
-            ? caches.keys().then(function (keys) {
-                return Promise.all(keys.map(function (key) {
-                    return caches.delete(key);
-                }));
-            })
-            : Promise.resolve()
-    ]).then(function () {
-        status.textContent = "Service worker и кэш приложения очищены. Нажмите кнопку ниже — сайт откроется в новой вкладке, подтвердите переход через предупреждение браузера.";
-        open.hidden = false;
-    }).catch(function () {
-        status.textContent = "Не удалось полностью очистить данные приложения. Очистите данные сайта в настройках браузера и откройте сайт заново.";
-        open.hidden = false;
-    });
-})();
-</script>
-</body>
-</html>
-HTML;
+        return '<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">' .
+            '<meta name="viewport" content="width=device-width, initial-scale=1">' .
+            '<title>' . $name . '</title>' .
+            '<style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;' .
+            'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:' . $bg . ';color:#333}' .
+            '.box{text-align:center;padding:24px}.box h1{margin:0 0 8px;font-size:20px}' .
+            '.box p{margin:0 0 20px;color:#777}.box button{border:0;border-radius:8px;padding:10px 22px;font-size:15px;' .
+            'cursor:pointer;background:' . $fg . ';color:#fff}</style></head>' .
+            '<body><div class="box"><h1>' . $name . '</h1><p>Нет подключения к интернету</p>' .
+            '<button onclick="location.reload()">Повторить</button></div></body></html>';
     }
 
 

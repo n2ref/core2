@@ -1510,7 +1510,7 @@ class editTable extends initEdit {
                                 $controlGroups[$cellId]['html'][$key] .= "<select id=\"" . $fieldId . "\" name=\"control[$field]" . ($value['type'] == 'multilist' ? '[]" multiple="multiple"' : '"') . " {$attrs}>";
                                 $group                                = "";
                                 foreach ($temp as $row) {
-                                    if (( ! isset($row[2]) || ! $row[2]) && ! is_array($row[1])) {
+                                    if (( ! isset($row[2]) || ! $row[2]) && $row[1] && ! is_array($row[1])) {
                                         $temp2  = explode(":::", $row[1]);
                                         $row[2] = isset($temp2[1]) ? $temp2[1] : '';
                                         $row[1] = $temp2[0];

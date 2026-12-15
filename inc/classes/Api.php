@@ -1,5 +1,4 @@
 <?php
-
 namespace Core2;
 
 require_once("HttpException.php");
@@ -135,6 +134,59 @@ class Api extends Acl
             ], $e->getCode() ?: 500);
 
         }
+    }
+
+    /**
+     * Публичные endpoint
+     * @return mixed
+     * @throws Exception
+     */
+    public function dispatchApiPublic(): mixed {
+        $module = self::$route['api'];
+        $action = self::$route['action'];
+
+        try {
+            Registry::set('context', array($module, $action));
+            $this->checkModule($module, "index", false);
+
+            $location      = $this->getModuleLocation($module);
+            $modController = "Mod" . ucfirst(strtolower($module)) . "Api";
+            $constName = $modController . '::PUBLIC';
+            $this->requireController($location, $modController);
+            if (!defined($constName) || !is_array($modController::PUBLIC) || !in_array($action, $modController::PUBLIC)) {
+                //контроллер сам определяет какие action_ отдавать без авторизации
+                return $this->getUnauthorized($location);
+            }
+            $modController = new $modController();
+
+            $action        = "action_" . $action;
+            if (method_exists($modController, $action)) {
+                return $modController->$action();
+
+            } else {
+                $msg = sprintf($this->translate->tr("Метод %s не существует"), $action);
+                throw new BadMethodCallException($msg, 404);
+            }
+
+        } catch (HttpException $e) {
+            return Error::catchJsonException([
+                'msg'  => $e->getMessage(),
+                'code' => $e->getErrorCode(),
+            ], $e->getCode() ?: 500);
+
+        }
+    }
+
+    private function getUnauthorized(string $location): string {
+        header('HTTP/1.1 401 Unauthorized');
+        $registry = Registry::getInstance();
+        if ($registry->isRegistered('core_config')) {
+            $core_config = $registry->get('core_config');
+            if ($core_config->auth && $core_config->auth->scheme == 'basic') {
+                header("WWW-Authenticate: Basic realm={$core_config->auth->basic->realm}, charset=\"UTF-8\"");
+            }
+        }
+        return '';
     }
 
     /**
