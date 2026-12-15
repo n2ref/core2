@@ -117,7 +117,7 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
             echo "\nНе удалось перенести файлов (нет в S3): {$this->missingCount}\n";
         }
 
-        return "Файлов перенесено: {$totalFiles}";
+        return "Файлов перенесено (content + thumb): {$totalFiles}";
     }
 
 

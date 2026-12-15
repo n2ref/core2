@@ -109,7 +109,7 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
             $totalFiles += $this->migrateTableToS3($client, $bucket, $table, $is_force);
         }
 
-        return "Файлов перенесено: {$totalFiles}";
+        return "Файлов перенесено (content + thumb): {$totalFiles}";
     }
 
 

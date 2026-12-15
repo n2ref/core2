@@ -27,7 +27,7 @@ class ModAdminCli extends Common {
     /**
      * Перенос файлов из таблиц *_files в S3.
      * Без параметра показывает список таблиц, количество файлов и примерное время.
-     * Для запуска выгрузки нужно передать параметр: --param 1
+     * Для запуска выгрузки нужно передать параметр: --param migrate
      * @param string $migrate_level (migrate, migrate_force)
      * @return string
      * @no_cron
@@ -54,7 +54,7 @@ class ModAdminCli extends Common {
     /**
      * Перенос файлов из S3 в таблицы *_files.
      * Без параметра показывает список таблиц, количество файлов и примерное время.
-     * Для запуска переноса нужно передать параметр: --param 1
+     * Для запуска переноса нужно передать параметр: --param migrate
      * @param string $migrate_level (migrate, migrate_force)
      * @return string
      * @no_cron
