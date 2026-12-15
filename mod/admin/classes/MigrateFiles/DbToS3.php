@@ -103,7 +103,8 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
 
         $client->ensureBucket($bucket);
 
-        $totalFiles = 0;
+        $totalFiles        = 0;
+        $this->fileNumber  = 0;
 
         foreach ($tables as $table) {
             $totalFiles += $this->migrateTableToS3($client, $bucket, $table, $is_force);
@@ -308,7 +309,8 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
                     throw $e;
                 }
 
-                echo "{$table}\t{$filename}\tcontent\ts3://{$bucket}/{$key}\n";
+                $this->fileNumber++;
+                echo "{$this->fileNumber}\t{$table}\t{$filename}\tcontent\ts3://{$bucket}/{$key}\n";
                 $counter++;
             }
 
@@ -353,7 +355,8 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
                     throw $e;
                 }
 
-                echo "{$table}\t{$filename}\tthumb\ts3://{$bucket}/{$key}\n";
+                $this->fileNumber++;
+                echo "{$this->fileNumber}\t{$table}\t{$filename}\tthumb\ts3://{$bucket}/{$key}\n";
                 $counter++;
             }
         }

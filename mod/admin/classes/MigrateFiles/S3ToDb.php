@@ -108,6 +108,7 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
 
         $this->missingCount = 0;
         $totalFiles         = 0;
+        $this->fileNumber   = 0;
 
         foreach ($tables as $table) {
             $totalFiles += $this->migrateTableToDb($client, $bucket, $table, $is_force);
@@ -388,7 +389,8 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
             }
 
             foreach ($echo as $line) {
-                echo "{$line}\n";
+                $this->fileNumber++;
+                echo "{$this->fileNumber}\t{$line}\n";
                 $counter++;
             }
         }

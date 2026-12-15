@@ -21,7 +21,12 @@ abstract class MigrateFiles extends \Common {
     /**
      * Пауза между обработкой файлов при миграции (микросекунды)
      */
-    protected const FILE_DELAY_MICROSECONDS = 25_000;
+    protected const FILE_DELAY_MICROSECONDS = 100_000;
+
+    /**
+     * Порядковый номер переносимого файла
+     */
+    protected int $fileNumber = 0;
 
 
     /**
