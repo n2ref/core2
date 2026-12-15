@@ -28,7 +28,7 @@
     "laminas/laminas-config": "3.10.1",
     "laminas/laminas-permissions-acl": "2.17.0",
     "laminas/laminas-serializer": "2.18.0",
-    "laminas/laminas-ldap": "2.18.1",
+    "laminas/laminas-ldap": "2.20.0",
     "belhard/zend-db": "dev-master",
     "belhard/xajax": "dev-master",
     "belhard/floatthead": "dev-master",
