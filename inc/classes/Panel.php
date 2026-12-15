@@ -115,11 +115,11 @@ class Panel {
 
     /**
      * @param string $title
-     * @param string $description
+     * @param string|null $description
      * @param string $back_url
      * @return void
      */
-    public function setTitle(string $title, string $description = null, ?string $back_url = null): void {
+    public function setTitle(string $title, ?string $description = null, ?string $back_url = null): void {
 
         $this->title       = $title;
         $this->description = $description;
