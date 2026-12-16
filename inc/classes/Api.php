@@ -229,7 +229,7 @@ class Api extends Acl
      * @return void
      * @throws Exception
      */
-    public function checkModule($module, $action): void {
+    public function checkModule($module, $action, $withAcl = true): void {
         if ($action == 'index') {
             $_GET['action'] = "index";
 
@@ -238,7 +238,7 @@ class Api extends Acl
                 throw new Exception($msg, 404);
             }
 
-            if (! $this->checkAcl($module)) {
+            if ($withAcl && ! $this->checkAcl($module)) {
                 $msg = $this->translate->tr("Доступ закрыт!");
                 throw new Exception($msg, 403);
             }
@@ -257,7 +257,7 @@ class Api extends Acl
             }
 
             //TODO перенести проверку субмодуля в контроллер модуля
-            if ($mods['sm_id'] && !$this->checkAcl($submodule_id)) {
+            if ($mods['sm_id'] && $withAcl && ! $this->checkAcl($submodule_id)) {
                 $msg = $this->translate->tr("Доступ закрыт!");
                 throw new Exception($msg, 403);
             }
