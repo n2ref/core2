@@ -406,7 +406,7 @@ class Email extends Db {
      * @return bool Успешна или нет отправка
      * @throws \Zend_Exception
      */
-    public function zendSend($from, $to, $subj, $body, $cc = '', $bcc = '', $files = [], $reply = '', array $queue_id = null) {
+    public function zendSend($from, $to, $subj, $body, $cc = '', $bcc = '', $files = [], $reply = '', ?array $queue_id = null) {
 
         if ($files) {
             foreach ($files as $i => $file) {
