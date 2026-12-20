@@ -290,13 +290,15 @@ class Common extends \Core2\Acl {
 
     /**
      * Запуск метода cli в отдельном процессе
-     * @param string $module
-     * @param string $method
-     * @param array  $params
+     * @param string      $module
+     * @param string      $method
+     * @param array       $params
+     * @param string|null $log_file путь к файлу, куда писать stdout/stderr процесса
+     *                              (null — вывод отбрасывается)
      * @return int PID
      * @throws Exception
      */
-    public function startCliBg(string $module, string $method, array $params = []): int {
+    public function startCliBg(string $module, string $method, array $params = [], ?string $log_file = null): int {
 
         if ( ! function_exists('exec')) {
             throw new \Exception("function 'exec' not found");
@@ -313,6 +315,17 @@ class Common extends \Core2\Acl {
             }
         }
 
+        if ($log_file !== null) {
+            $log_dir = dirname($log_file);
+
+            if ( ! is_dir($log_dir)) {
+                throw new \Exception("Папка для логов не найдена: {$log_dir}");
+            }
+            if ( ! is_writable($log_dir)) {
+                throw new \Exception("Папка для логов недоступна для записи: {$log_dir}");
+            }
+        }
+
         $cmd = sprintf(
             '%s %s --module %s --action %s --section %s',
             $php_path,
@@ -326,7 +339,11 @@ class Common extends \Core2\Acl {
             $cmd .= " -p '{$param}'";
         }
 
-        $cmd .= " > /dev/null 2>&1 & echo $!";
+        $output = $log_file !== null
+            ? '> ' . escapeshellarg($log_file) . ' 2>&1'
+            : '> /dev/null 2>&1';
+
+        $cmd .= " {$output} & echo $!";
 
         $output = [];
         exec($cmd, $output);
