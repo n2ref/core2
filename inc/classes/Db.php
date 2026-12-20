@@ -114,7 +114,8 @@ class Db
                 }
             }
             if ( ! $reg->isRegistered("db2")) {
-                $db = $this->establishConnection($this->config->database2);
+                $config = $reg->get("config");
+                $db = $this->establishConnection($config->database2);
                 $reg->set("db2", $db);
             }
             return $reg->get("db2");
@@ -126,7 +127,8 @@ class Db
             if (!$reg->isRegistered("db|admin")) {
                 //подключение к базе по умолчанию (выполняется 1 раз)
 
-                $db = $this->establishConnection($this->config->database);
+                $config = $reg->get("config");
+                $db = $this->establishConnection($config->database);
                 \Zend_Db_Table::setDefaultAdapter($db);
                 $reg->set("db|admin", $db);
             }
@@ -173,7 +175,8 @@ class Db
                         return $db;
                     }
                 }
-                if ( ! $this->reconnectDatabase($db, $this->config->database)) {
+                $config = $reg->get("config");
+                if ( ! $this->reconnectDatabase($db, $config->database)) {
                     throw new Exception("Database not connected");
                 }
                 \Zend_Db_Table::setDefaultAdapter($db);
@@ -378,13 +381,6 @@ class Db
 
             if ($db instanceof \Core_Db_Adapter_Pdo_Mysql) {
                 \Core_Db_Adapter_Pdo_Mysql::registerAdapter($db);
-            }
-
-            //переопределяем config для нового подключения к базе
-            if ($this->config->database !== $database) {
-                $conf = $this->config->toArray();
-                $conf["database"] = $database->toArray();
-                $this->config = (new CoreConfig($conf))->getData();
             }
 
             $session_statements = [];
