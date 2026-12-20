@@ -86,6 +86,7 @@ class ModAdminCli extends Common {
      * @param string $module_id
      * @return string
      * @no_cron
+     * @throws \Monolog\Handler\MissingExtensionException
      */
     public function moduleMigrations(string $module_id = ''): string {
 
@@ -107,6 +108,8 @@ class ModAdminCli extends Common {
             return implode(PHP_EOL, $lines);
 
         } catch (\Throwable $e) {
+            $this->log->error('Ошибка получения статуса миграций модулей', $e);
+
             return 'ERROR: ' . $e->getMessage();
         }
     }
@@ -119,6 +122,7 @@ class ModAdminCli extends Common {
      * @param string $migration
      * @return string
      * @no_cron
+     * @throws Exception
      */
     public function moduleMigrate(string $module_id = '', string $migration = ''): string {
 
@@ -132,6 +136,8 @@ class ModAdminCli extends Common {
             return implode(PHP_EOL, $log);
 
         } catch (\Throwable $e) {
+            $this->log->critical("Ошибка применения миграций модуля '{$module_id}'", $e);
+
             return 'ERROR: ' . $e->getMessage();
         }
     }
@@ -144,6 +150,7 @@ class ModAdminCli extends Common {
      * @param string $migration
      * @return string
      * @no_cron
+     * @throws Exception
      */
     public function moduleRollback(string $module_id = '', string $migration = ''): string {
 
@@ -157,6 +164,8 @@ class ModAdminCli extends Common {
             return implode(PHP_EOL, $log);
 
         } catch (\Throwable $e) {
+            $this->log->critical("Ошибка отката миграций модуля '{$module_id}'", $e);
+
             return 'ERROR: ' . $e->getMessage();
         }
     }
