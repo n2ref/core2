@@ -346,8 +346,7 @@ class Login extends Db {
         $authNamespace = new SessionContainer('Auth');
         $authNamespace->accept_answer = true;
 
-        $session_life = (int)$this->getSetting('session_lifetime');
-        if (!$session_life) $session_life = 1800; //столько будет жить сессия на сервере без активности юзера
+        $session_life = $this->getSessionLifetime();
         $authNamespace->setExpirationSeconds($session_life, "accept_answer");
 
         if (session_id() == 'deleted') {

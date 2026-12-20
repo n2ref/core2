@@ -119,10 +119,8 @@ class Init extends Acl {
                             $this->closeSession();
                         }
                     }
-                    $sLife = $this->getSetting('session_lifetime');
-                    if ($sLife) {
-                        $auth->setExpirationSeconds($sLife, "accept_answer");
-                    }
+                    $sLife = $this->getSessionLifetime();
+                    $auth->setExpirationSeconds($sLife, "accept_answer");
                     $this->auth = $auth;
                     Registry::set('auth', $this->auth);
                 } else {

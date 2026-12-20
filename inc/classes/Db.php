@@ -713,6 +713,31 @@ class Db
     }
 
     /**
+     * Время жизни сессии в секундах.
+     * Приоритет: настройка core_settings.session_lifetime, затем conf.ini, затем 86400.
+     *
+     * @return int
+     */
+    public function getSessionLifetime(): int
+    {
+        $session_life = (int)$this->getSetting('session_lifetime');
+
+        if ($session_life <= 0) {
+            $session_life = (int)($this->config->session->remember_me_seconds ?? 0);
+        }
+
+        if ($session_life <= 0) {
+            $session_life = (int)($this->config->session->cookie_lifetime ?? 0);
+        }
+
+        if ($session_life <= 0) {
+            $session_life = 86400;
+        }
+
+        return $session_life;
+    }
+
+    /**
      * @param string $code
      * @return string
      */
