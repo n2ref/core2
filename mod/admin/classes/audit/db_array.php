@@ -325,72 +325,60 @@ $DB_ARRAY['TABLES']['core_modules']['KEY']['module_id']['COLUMNS'] = array();
 $DB_ARRAY['TABLES']['core_modules']['KEY']['module_id']['COLUMNS']['module_id'] = "0";
 
 
-//TABLE: core_module_migrations
-$DB_ARRAY['TABLES']['core_module_migrations'] = array();
+//TABLE: core_modules_migrations
+$DB_ARRAY['TABLES']['core_modules_migrations'] = array();
 //Table Enginge Definition
-$DB_ARRAY['TABLES']['core_module_migrations']['ENGINE']  = "InnoDB";
-//Primary Key for core_module_migrations
-$DB_ARRAY['TABLES']['core_module_migrations']['PRIMARY_KEY'] = "id";
+$DB_ARRAY['TABLES']['core_modules_migrations']['ENGINE']  = "InnoDB";
+//Primary Key for core_modules_migrations
+$DB_ARRAY['TABLES']['core_modules_migrations']['PRIMARY_KEY'] = "id";
 //Define array for columns
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS'] = array();
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS'] = array();
 
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['id'] = array();
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['id']['TYPE']    = "int(11) unsigned";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['id']['NULL']    = "NO";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['id']['DEFAULT'] = "";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['id']['EXTRA']   = "auto_increment";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['id'] = array();
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['id']['TYPE']    = "int(11) unsigned";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['id']['NULL']    = "NO";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['id']['DEFAULT'] = "";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['id']['EXTRA']   = "auto_increment";
 
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['module_id'] = array();
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['module_id']['TYPE']    = "varchar(60)";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['module_id']['NULL']    = "NO";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['module_id']['DEFAULT'] = "";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['module_id']['EXTRA']   = "";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['module_id'] = array();
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['module_id']['TYPE']    = "varchar(60)";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['module_id']['NULL']    = "NO";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['module_id']['DEFAULT'] = "";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['module_id']['EXTRA']   = "";
 
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['version'] = array();
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['version']['TYPE']    = "varchar(10)";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['version']['NULL']    = "NO";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['version']['DEFAULT'] = "";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['version']['EXTRA']   = "";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['version'] = array();
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['version']['TYPE']    = "varchar(10)";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['version']['NULL']    = "NO";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['version']['DEFAULT'] = "";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['version']['EXTRA']   = "";
 
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['migration'] = array();
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['migration']['TYPE']    = "varchar(255)";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['migration']['NULL']    = "NO";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['migration']['DEFAULT'] = "";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['migration']['EXTRA']   = "";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['migration'] = array();
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['migration']['TYPE']    = "varchar(255)";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['migration']['NULL']    = "NO";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['migration']['DEFAULT'] = "";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['migration']['EXTRA']   = "";
 
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['lastuser'] = array();
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['lastuser']['TYPE']    = "int(11) unsigned";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['lastuser']['NULL']    = "YES";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['lastuser']['DEFAULT'] = "";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['lastuser']['EXTRA']   = "";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['date_created'] = array();
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['date_created']['TYPE']    = "timestamp";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['date_created']['NULL']    = "NO";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['date_created']['DEFAULT'] = "CURRENT_TIMESTAMP";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['date_created']['EXTRA']   = "";
 
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['date_created'] = array();
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['date_created']['TYPE']    = "timestamp";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['date_created']['NULL']    = "NO";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['date_created']['DEFAULT'] = "CURRENT_TIMESTAMP";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['date_created']['EXTRA']   = "";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['date_modify'] = array();
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['date_modify']['TYPE']    = "timestamp";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['date_modify']['NULL']    = "NO";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['date_modify']['DEFAULT'] = "CURRENT_TIMESTAMP";
+$DB_ARRAY['TABLES']['core_modules_migrations']['COLUMNS']['date_modify']['EXTRA']   = "on update CURRENT_TIMESTAMP";
 
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['date_modify'] = array();
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['date_modify']['TYPE']    = "timestamp";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['date_modify']['NULL']    = "NO";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['date_modify']['DEFAULT'] = "CURRENT_TIMESTAMP";
-$DB_ARRAY['TABLES']['core_module_migrations']['COLUMNS']['date_modify']['EXTRA']   = "on update CURRENT_TIMESTAMP";
-
-$DB_ARRAY['TABLES']['core_module_migrations']['FK'] = array();
-
-$DB_ARRAY['TABLES']['core_module_migrations']['FK']['fk1_core_module_migrations_module_id']['COL_NAME']   = "module_id";
-$DB_ARRAY['TABLES']['core_module_migrations']['FK']['fk1_core_module_migrations_module_id']['REF_TABLE']  = "core_modules";
-$DB_ARRAY['TABLES']['core_module_migrations']['FK']['fk1_core_module_migrations_module_id']['REF_COLUMN'] = "module_id";
-$DB_ARRAY['TABLES']['core_module_migrations']['FK']['fk1_core_module_migrations_module_id']['ON_DELETE']  = "CASCADE";
-$DB_ARRAY['TABLES']['core_module_migrations']['FK']['fk1_core_module_migrations_module_id']['ON_UPDATE']  = "CASCADE";
+$DB_ARRAY['TABLES']['core_modules_migrations']['FK'] = array();
 
 //Table Key array
-$DB_ARRAY['TABLES']['core_module_migrations']['KEY'] = array();
-$DB_ARRAY['TABLES']['core_module_migrations']['KEY']['module_id_migration'] = array();
-$DB_ARRAY['TABLES']['core_module_migrations']['KEY']['module_id_migration']['TYPE']    = "UNIQ";
-$DB_ARRAY['TABLES']['core_module_migrations']['KEY']['module_id_migration']['COLUMNS'] = array();
-$DB_ARRAY['TABLES']['core_module_migrations']['KEY']['module_id_migration']['COLUMNS']['module_id'] = "0";
-$DB_ARRAY['TABLES']['core_module_migrations']['KEY']['module_id_migration']['COLUMNS']['migration'] = "1";
+$DB_ARRAY['TABLES']['core_modules_migrations']['KEY'] = array();
+$DB_ARRAY['TABLES']['core_modules_migrations']['KEY']['module_id_migration'] = array();
+$DB_ARRAY['TABLES']['core_modules_migrations']['KEY']['module_id_migration']['TYPE']    = "UNIQ";
+$DB_ARRAY['TABLES']['core_modules_migrations']['KEY']['module_id_migration']['COLUMNS'] = array();
+$DB_ARRAY['TABLES']['core_modules_migrations']['KEY']['module_id_migration']['COLUMNS']['module_id'] = "0";
+$DB_ARRAY['TABLES']['core_modules_migrations']['KEY']['module_id_migration']['COLUMNS']['migration'] = "1";
 
 
 //TABLE: core_available_modules

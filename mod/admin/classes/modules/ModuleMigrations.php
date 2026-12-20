@@ -8,8 +8,6 @@ require_once DOC_ROOT . "/core2/inc/classes/Common.php";
  */
 class ModuleMigrations extends \Common {
 
-    private const TABLE = 'core_module_migrations';
-
     private array $loadedClasses = [];
 
 
@@ -28,18 +26,17 @@ class ModuleMigrations extends \Common {
      * @return void
      */
     private function ensureTable(): void {
+
         $this->db->query("
-            CREATE TABLE IF NOT EXISTS `core_module_migrations` (
+            CREATE TABLE IF NOT EXISTS `core_modules_migrations` (
                 `id` int unsigned NOT NULL AUTO_INCREMENT,
                 `module_id` varchar(60) NOT NULL DEFAULT '',
                 `version` varchar(10) NOT NULL DEFAULT '',
                 `migration` varchar(255) NOT NULL DEFAULT '',
-                `lastuser` int unsigned DEFAULT NULL,
                 `date_created` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 `date_modify` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 PRIMARY KEY (`id`),
-                UNIQUE KEY `module_id_migration` (`module_id`, `migration`),
-                CONSTRAINT `fk1_core_module_migrations_module_id` FOREIGN KEY (`module_id`) REFERENCES `core_modules` (`module_id`) ON DELETE CASCADE ON UPDATE CASCADE
+                UNIQUE KEY `module_id_migration` (`module_id`, `migration`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         ");
     }
@@ -48,15 +45,35 @@ class ModuleMigrations extends \Common {
     /**
      * Возвращает запись модуля из core_modules.
      *
+     * Для встроенного модуля admin запись формируется синтетически:
+     * версия берётся из core2/conf.ini (core_config->version).
+     *
      * @param string $module_id Идентификатор модуля
      * @return array
      * @throws \Exception Модуль не установлен
      */
     private function getModuleRow(string $module_id): array {
+
+        $module_id = strtolower($module_id);
+        if ($module_id === 'admin') {
+            $core_config = Registry::isRegistered('core_config')
+                ? Registry::get('core_config')
+                : null;
+            $version = ! empty($core_config->version) ? (string)$core_config->version : '0.0.0';
+
+            return [
+                'module_id' => 'admin',
+                'version'   => $version,
+                'is_system' => 'Y',
+                'visible'   => 'Y',
+            ];
+        }
+
         $row = $this->db->fetchRow("
             SELECT module_id,
                    version,
-                   is_system
+                   is_system,
+                   visible
             FROM core_modules
             WHERE module_id = ?
         ", $module_id);
@@ -64,6 +81,11 @@ class ModuleMigrations extends \Common {
         if (empty($row)) {
             throw new \Exception("Модуль '{$module_id}' не установлен");
         }
+        if ($row['visible'] !== 'Y') {
+            throw new \Exception("Модуль '{$module_id}' не активен");
+        }
+
+        $row['module_id'] = $module_id;
 
         return $row;
     }
@@ -72,17 +94,26 @@ class ModuleMigrations extends \Common {
     /**
      * Возвращает путь к директории миграций модуля.
      *
+     * Для встроенного модуля admin используется core2/mod/admin/install/migrations.
+     * Отсутствие директории допустимо — миграций просто нет.
+     *
      * @param string $module_id Идентификатор модуля
      * @return string
      * @throws \Exception Директория модуля не найдена
      */
     private function getMigrationsDir(string $module_id): string {
-        $location = $this->getModuleLocation($module_id);
-        if ( ! $location) {
-            throw new \Exception("Не найдена директория модуля '{$module_id}'");
+
+        $module_id = strtolower($module_id);
+        if ($module_id === 'admin') {
+            $location = DOC_ROOT . 'core2/mod/admin';
+        } else {
+            $location = $this->getModuleLocation($module_id);
+            if ( ! $location) {
+                throw new \Exception("Не найдена директория модуля '{$module_id}'");
+            }
         }
 
-        return $location . DIRECTORY_SEPARATOR . 'install' . DIRECTORY_SEPARATOR . 'migrations';
+        return rtrim($location, '/\\') . DIRECTORY_SEPARATOR . 'install' . DIRECTORY_SEPARATOR . 'migrations';
     }
 
 
@@ -93,8 +124,10 @@ class ModuleMigrations extends \Common {
      *
      * @param string $module_id Идентификатор модуля
      * @return array Список миграций, ключ — идентификатор миграции (имя файла без .php)
+     * @throws \Exception
      */
     private function discover(string $module_id): array {
+
         $dir = $this->getMigrationsDir($module_id);
         if ( ! is_dir($dir)) {
             return [];
@@ -144,35 +177,8 @@ class ModuleMigrations extends \Common {
      * @return array Идентификаторы миграций в порядке применения
      */
     private function getApplied(string $module_id): array {
-        $rows = $this->db->fetchAll("
-            SELECT migration
-            FROM core_module_migrations
-            WHERE module_id = ?
-            ORDER BY id
-        ", $module_id);
 
-        return array_values(array_map(static function (array $row): string {
-            return $row['migration'];
-        }, $rows));
-    }
-
-
-    /**
-     * Возвращает идентификатор текущего пользователя для записи в историю миграций.
-     *
-     * @return int|null
-     */
-    private function getLastUser(): ?int {
-        if ( ! Registry::isRegistered('auth')) {
-            return null;
-        }
-
-        $auth = Registry::get('auth');
-        if ( ! empty($auth->ID) && (int)$auth->ID > 0) {
-            return (int)$auth->ID;
-        }
-
-        return null;
+        return $this->modAdmin->dataModulesMigrations->getApplied($module_id);
     }
 
 
@@ -186,6 +192,7 @@ class ModuleMigrations extends \Common {
      * @throws \Exception Некорректный класс миграции
      */
     private function loadMigration(string $path): \Common {
+
         if (isset($this->loadedClasses[$path])) {
             return $this->loadedClasses[$path];
         }
@@ -216,13 +223,15 @@ class ModuleMigrations extends \Common {
     /**
      * Выполняет метод миграции (up или down).
      *
-     * @param string $module_id Идентификатор модуля
+     * @param string $module_id    Идентификатор модуля
      * @param string $migration_id Идентификатор миграции
-     * @param string $direction Направление: up или down
-     * @param array $file Описание файла миграции
+     * @param string $direction    Направление: up или down
+     * @param array  $file         Описание файла миграции
      * @return void
+     * @throws \Exception
      */
     private function executeMigration(string $module_id, string $migration_id, string $direction, array $file): void {
+
         $migration = $this->loadMigration($file['path']);
         $migration->{$direction}();
     }
@@ -233,16 +242,25 @@ class ModuleMigrations extends \Common {
      *
      * @param string $module_id Идентификатор модуля; пустая строка — все модули
      * @return array
+     * @throws \Exception
      */
     public function getStatus(string $module_id = ''): array {
+
         if ($module_id !== '') {
-            return [$this->getModuleStatus($module_id)];
+            return [$this->getModuleStatus(strtolower($module_id))];
         }
 
-        $modules = $this->db->fetchAll("SELECT module_id FROM core_modules ORDER BY module_id");
-        $result  = [];
-        foreach ($modules as $module) {
-            $status = $this->getModuleStatus($module['module_id']);
+        $module_ids = array_column(
+            $this->db->fetchAll("SELECT module_id FROM core_modules WHERE visible = 'Y' ORDER BY module_id"),
+            'module_id'
+        );
+        if ( ! in_array('admin', $module_ids, true)) {
+            $module_ids[] = 'admin';
+        }
+
+        $result = [];
+        foreach ($module_ids as $module_id) {
+            $status = $this->getModuleStatus($module_id);
             if ( ! empty($status['items'])) {
                 $result[] = $status;
             }
@@ -257,8 +275,11 @@ class ModuleMigrations extends \Common {
      *
      * @param string $module_id Идентификатор модуля
      * @return array
+     * @throws \Exception
      */
     private function getModuleStatus(string $module_id): array {
+
+        $module_id = strtolower($module_id);
         $module_row = $this->getModuleRow($module_id);
         $migrations = $this->discover($module_id);
         $applied    = $this->getApplied($module_id);
@@ -297,6 +318,8 @@ class ModuleMigrations extends \Common {
      * @throws \Exception Ошибка проверки или выполнения миграции
      */
     public function apply(string $module_id, string $migration = ''): array {
+
+        $module_id  = strtolower($module_id);
         $module_row = $this->getModuleRow($module_id);
         $migrations = $this->discover($module_id);
         $applied    = $this->getApplied($module_id);
@@ -332,18 +355,12 @@ class ModuleMigrations extends \Common {
             return ['Неприменённых миграций нет.'];
         }
 
-        $log      = [];
-        $lastuser = $this->getLastUser();
+        $log = [];
 
         foreach ($pending as $id) {
             $this->executeMigration($module_id, $id, 'up', $migrations[$id]);
 
-            $this->db->insert(self::TABLE, [
-                'module_id' => $module_id,
-                'version'   => $module_row['version'],
-                'migration' => $id,
-                'lastuser'  => $lastuser,
-            ]);
+            $this->modAdmin->dataModulesMigrations->addMigration($module_id, (string)$module_row['version'], $id);
 
             $log[] = "Применена миграция {$module_id}: {$id}";
         }
@@ -361,6 +378,8 @@ class ModuleMigrations extends \Common {
      * @throws \Exception Ошибка проверки или выполнения отката
      */
     public function rollback(string $module_id, string $migration = ''): array {
+
+        $module_id = strtolower($module_id);
         $this->getModuleRow($module_id);
         $migrations = $this->discover($module_id);
         $applied    = $this->getApplied($module_id);
@@ -389,10 +408,8 @@ class ModuleMigrations extends \Common {
 
         $this->executeMigration($module_id, $migration, 'down', $migrations[$migration]);
 
-        $where = $this->db->quoteInto('module_id = ?', $module_id)
-            . ' AND ' . $this->db->quoteInto('migration = ?', $migration);
-        $this->db->delete(self::TABLE, $where);
+        $this->modAdmin->dataModulesMigrations->deleteMigration($module_id, $migration);
 
-        return ["Откатена миграция {$module_id}: {$migration}"];
+        return ["Откат миграции {$module_id}: {$migration}"];
     }
 }
