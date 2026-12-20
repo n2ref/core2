@@ -1159,44 +1159,44 @@ abstract class Table extends Acl {
      */
     protected function saveTableState(): void {
 
-            $table = [];
+        $table = [];
 
-            if (isset($this->session->table->search) &&
-                $search = $this->session->table->search
-            ) {
-                $table['search'] = $search;
-            }
+        if (isset($this->session->table->search) &&
+            $search = $this->session->table->search
+        ) {
+            $table['search'] = $search;
+        }
 
-            if (isset($this->session->table->filter) &&
-                $filter = $this->session->table->filter
-            ) {
-                $table['filter'] = $filter;
-            }
+        if (isset($this->session->table->filter) &&
+            $filter = $this->session->table->filter
+        ) {
+            $table['filter'] = $filter;
+        }
 
-            if (isset($this->session->table->columns) &&
-                $columns = $this->session->table->columns
-            ) {
-                $table['columns'] = $columns;
-            }
+        if (isset($this->session->table->columns) &&
+            $columns = $this->session->table->columns
+        ) {
+            $table['columns'] = $columns;
+        }
 
-            if (isset($this->session->table->records_per_page) &&
-                $records_per_page = $this->session->table->records_per_page
-            ) {
-                $table['records_per_page'] = $records_per_page;
-            }
+        if (isset($this->session->table->records_per_page) &&
+            $records_per_page = $this->session->table->records_per_page
+        ) {
+            $table['records_per_page'] = $records_per_page;
+        }
 
-            if (isset($this->session->table->order) &&
-                isset($this->session->table->order_type) &&
-                ($order      = $this->session->table->order) &&
-                ($order_type = $this->session->table->order_type)
-            ) {
-                $table['order']      = $order;
-                $table['order_type'] = $order_type;
-            }
-            if ($table) {
-                $hash = $this->getUniqueHash();
-                $this->emitAsync("putUserData", ["table_state_{$this->resource}_{$hash}" => $table]);
-            }
+        if (isset($this->session->table->order) &&
+            isset($this->session->table->order_type) &&
+            ($order      = $this->session->table->order) &&
+            ($order_type = $this->session->table->order_type)
+        ) {
+            $table['order']      = $order;
+            $table['order_type'] = $order_type;
+        }
+        if ($table) {
+            $hash = $this->getUniqueHash();
+            $this->emitAsync("putUserData", ["table_state_{$this->resource}_{$hash}" => $table]);
+        }
     }
 
 
