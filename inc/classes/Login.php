@@ -12,9 +12,10 @@ use Templater3;
 /**
  * @property Model\Users              $dataUsers
  * @property \ModWebserviceController $modWebservice
+ * @property \ModAuthController       $modAuth
  * @property \ModWebserviceApi        $apiWebservice
  */
-class Login extends Db {
+class Login extends \Common {
 
     private $system_name = '';
     private $favicon     = [];
