@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../inc/classes/Common.php';
 require_once __DIR__ . '/../../inc/classes/SessionStore.php';
 require_once __DIR__ . '/classes/MigrateFiles/DbToS3.php';
 require_once __DIR__ . '/classes/MigrateFiles/S3ToDb.php';
+require_once __DIR__ . '/classes/modules/ModuleMigrations.php';
 
 
 /**
@@ -75,6 +76,88 @@ class ModAdminCli extends Common {
             echo "ERROR: " . $e->getMessage() . "\n";
 
             return '';
+        }
+    }
+
+
+    /**
+     * Список миграций модулей и их статус.
+     * Для одного модуля: --param <module_id>
+     * @param string $module_id
+     * @return string
+     * @no_cron
+     */
+    public function moduleMigrations(string $module_id = ''): string {
+
+        try {
+            $statuses = (new \Core2\ModuleMigrations())->getStatus($module_id);
+            if (empty($statuses)) {
+                return 'Миграции не найдены.';
+            }
+
+            $lines = [];
+            foreach ($statuses as $status) {
+                $lines[] = "Модуль {$status['module_id']} v{$status['version']}";
+                foreach ($status['items'] as $item) {
+                    $mark = $item['applied'] ? '[x]' : '[ ]';
+                    $lines[] = "  {$mark} {$item['id']}";
+                }
+            }
+
+            return implode(PHP_EOL, $lines);
+
+        } catch (\Throwable $e) {
+            return 'ERROR: ' . $e->getMessage();
+        }
+    }
+
+
+    /**
+     * Применить неприменённые миграции модуля.
+     * Параметры: <module_id> [<migration>]
+     * @param string $module_id
+     * @param string $migration
+     * @return string
+     * @no_cron
+     */
+    public function moduleMigrate(string $module_id = '', string $migration = ''): string {
+
+        if ($module_id === '') {
+            return 'ERROR: не указан module_id';
+        }
+
+        try {
+            $log = (new \Core2\ModuleMigrations())->apply($module_id, $migration);
+
+            return implode(PHP_EOL, $log);
+
+        } catch (\Throwable $e) {
+            return 'ERROR: ' . $e->getMessage();
+        }
+    }
+
+
+    /**
+     * Откатить последнюю применённую миграцию модуля.
+     * Параметры: <module_id> [<migration>]
+     * @param string $module_id
+     * @param string $migration
+     * @return string
+     * @no_cron
+     */
+    public function moduleRollback(string $module_id = '', string $migration = ''): string {
+
+        if ($module_id === '') {
+            return 'ERROR: не указан module_id';
+        }
+
+        try {
+            $log = (new \Core2\ModuleMigrations())->rollback($module_id, $migration);
+
+            return implode(PHP_EOL, $log);
+
+        } catch (\Throwable $e) {
+            return 'ERROR: ' . $e->getMessage();
         }
     }
 }
