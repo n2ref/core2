@@ -273,10 +273,9 @@ class CommonApi extends \Core2\Acl {
                 http_response_code(400);
             }
 
-            $is_debug = $this->config?->debug?->on || $this->auth->ADMIN;
             return [
                 'error_code'    => 'error',
-                'error_message' => $is_debug ? $e->getMessage() : $this->_('Ошибка. Обновите страницу или попробуйте позже')
+                'error_message' => $e->getMessage()
             ];
         }
     }
