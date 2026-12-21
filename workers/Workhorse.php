@@ -39,6 +39,9 @@ class Workhorse extends \Common
         if (!defined("DOC_PATH")) {
             define("DOC_PATH", substr(DOC_ROOT, strlen(rtrim($_SERVER['DOCUMENT_ROOT'], '/'))) ? : '/');
         }
+        if (!Registry::isRegistered('translate')) {
+            new I18n(Registry::get('config'));
+        }
 
         try {
             $in_job = $this->db->fetchRow("SELECT 1 FROM core_worker_jobs WHERE id=? AND status != 'finish'", $id);
