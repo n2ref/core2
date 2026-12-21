@@ -780,10 +780,11 @@ class WorkerManager {
         $this->wait_for_signal = true;
         $pid = pcntl_fork();
         switch ($pid) {
-            case 0:
-                $this->isparent = false;
-                $this->parent_pid = $this->pid;
-                $this->pid = getmypid();
+        case 0:
+            $this->isparent = false;
+            $this->register_ticks(false);
+            $this->pid = getmypid();
+            \Core_Db_Adapter_Pdo_Mysql::resetConnections();
                 $this->$method();
                 break;
             case -1:
