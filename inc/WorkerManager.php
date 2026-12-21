@@ -964,6 +964,8 @@ class WorkerManager {
 
                 $this->pid = getmypid();
 
+                \Core_Db_Adapter_Pdo_Mysql::resetConnections();
+
                 if (count($worker_list) > 1) {
 
                     // shuffle the list to avoid queue preference
