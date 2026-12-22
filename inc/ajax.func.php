@@ -2,13 +2,14 @@
 
 require_once __DIR__ . '/classes/Common.php';
 require_once __DIR__ . '/classes/Image.php';
+require_once __DIR__ . '/classes/ClientS3.php';
 
 use Laminas\Session\Container as SessionContainer;
 use Laminas\Validator\EmailAddress as ValidateEmailAddress;
 use Laminas\Validator\Hostname as ValidateHostname;
 use Laminas\I18n\Validator\IsFloat;
 use Laminas\I18n\Validator\IsInt;
-use Aws\S3\S3Client;
+use Core2\ClientS3;
 
 /**
  * Class ajaxFunc
@@ -1125,40 +1126,20 @@ class ajaxFunc extends Common {
 
                 $key = null;
                 //Check cloued storage
-                if ($s3 = $this->config->s3) {
+                if ($this->config->s3) {
                     // S3 storage
                     try {
-                        $client = new S3Client([
-                            'region'                  => 'us-west-2',
-                            'version'                 => 'latest',
-                            'endpoint'                => $s3->host,
-                            'credentials'             => [
-                                'key'    => $s3->access_key,
-                                'secret' => $s3->secret_key,
-                            ],
-                            // Set the S3 class to use objects.dreamhost.com/bucket
-                            // instead of bucket.objects.dreamhost.com
-                            'use_path_style_endpoint' => true,
-                        ]);
-                        //$listResponse = $client->listBuckets();
-                        $key = "{$table}/{$last_insert_id}/{$hash}";
-                        $client->putObject([
-                            'Bucket' => $s3->bucket,
-                            'Key'    => $key,
-                            'Body'   => $content,
-                        ]);
+                        $client = new ClientS3();
+                        $key    = $client->buildFileKey($table, $last_insert_id, $hash, $file[3], $file[2]);
+                        $client->writeFile($key, $content);
 
                         // Тамбнейл грузим рядом с content, только для новых файлов
                         if (is_string($thumb_content) && $thumb_content !== '') {
-                            $client->putObject([
-                                'Bucket' => $s3->bucket,
-                                'Key'    => "{$key}_thumb",
-                                'Body'   => $thumb_content,
-                            ]);
+                            $client->writeFile($client->buildThumbKey($key), $thumb_content);
                             $thumb_content = null;
                         }
 
-                        $key     = "S3|{$s3->bucket}|$key";
+                        $key     = "S3|{$client->getBucket()}|{$key}";
                         $content = null;
 
                     } catch (\Exception $e) {

@@ -1,19 +1,11 @@
 <?php
-
-/**
- * Created by PhpStorm.
- * User: StepovichPE
- * Date: 04.03.2016
- * Time: 0:58
- */
 namespace Core2;
 
 require_once(__DIR__ . "/Common.php");
 require_once(__DIR__ . "/Image.php");
+require_once(__DIR__ . "/ClientS3.php");
 
 use Laminas\Session\Container as SessionContainer;
-use Aws\S3\S3Client;
-use Aws\S3\Exception\S3Exception;
 
 /**
  *
@@ -119,28 +111,16 @@ class File extends \Common {
 
     /**
      * Клиент S3 или null, если S3 не настроен
-     * @return S3Client|null
+     * @return ClientS3|null
      */
-    private function getS3Client():? S3Client {
+    private function getS3Client(): ?ClientS3 {
 
-        $s3 = $this->config->s3;
+        try {
+            return new ClientS3();
 
-        if ( ! $s3) {
+        } catch (\Exception $e) {
             return null;
         }
-
-        return new S3Client([
-            'region'                  => 'us-west-2',
-            'version'                 => 'latest',
-            'endpoint'                => $s3->host,
-            'credentials'             => [
-                'key'    => $s3->access_key,
-                'secret' => $s3->secret_key,
-            ],
-            // Set the S3 class to use objects.dreamhost.com/bucket
-            // instead of bucket.objects.dreamhost.com
-            'use_path_style_endpoint' => true,
-        ]);
     }
 
 
@@ -165,8 +145,37 @@ class File extends \Common {
 
         return [
             'bucket' => $s[1],
-            'key'    => $key,
+            'key'    => self::normalizeStorageKey($key),
         ];
+    }
+
+
+    /**
+     * Приведение старого ключа storage, указывающего на thumb,
+     * к ключу content:
+     * - <key>_thumb -> <key>
+     * - <key>_thumb.<ext> -> <key>.<ext>
+     *
+     * @param string $key
+     * @return string
+     */
+    private static function normalizeStorageKey(string $key): string {
+
+        if (str_ends_with($key, self::S3_THUMB_SUFFIX)) {
+            return substr($key, 0, -strlen(self::S3_THUMB_SUFFIX));
+        }
+
+        $ext = pathinfo($key, PATHINFO_EXTENSION);
+
+        if ($ext !== '') {
+            $suffix = self::S3_THUMB_SUFFIX . '.' . $ext;
+
+            if (str_ends_with($key, $suffix)) {
+                return substr($key, 0, -strlen($suffix)) . '.' . $ext;
+            }
+        }
+
+        return $key;
     }
 
 
@@ -199,11 +208,19 @@ class File extends \Common {
                 }
 
                 try {
-                    $object = $client->getObject([
-                        'Bucket' => $storage['bucket'],
-                        'Key'    => $storage['key'],
-                    ]);
-                    return $object['Body']->getContents();
+                    $body = $client->getContent($storage['key'], $storage['bucket']);
+
+                    if ($body !== null) {
+                        return $body;
+                    }
+
+                    // Объекта content в S3 нет (например, старый storage указывал на thumb):
+                    // используем content из БД, если он сохранён
+                    if ( ! empty($content['content'])) {
+                        return $content['content'];
+                    }
+
+                    throw new \Exception("S3 object not found");
 
                 } catch (\Exception $e) {
                     $this->log->error("S3 error", $e);
@@ -307,11 +324,12 @@ class File extends \Common {
                 throw new \Exception("S3 settings not found", 404);
             }
 
-            $client->putObject([
-                'Bucket' => $storage['bucket'],
-                'Key'    => $storage['key'] . self::S3_THUMB_SUFFIX,
-                'Body'   => $content,
-            ]);
+            $client->writeFile(
+                $client->buildThumbKey($storage['key']),
+                $content,
+                null,
+                $storage['bucket']
+            );
 
             return;
         }
@@ -334,50 +352,113 @@ class File extends \Common {
 
         $storage = self::parseStorage((string)($this->data['storage'] ?? ''));
 
-        if ($storage) {
-            $bucket = $storage['bucket'];
-            $key    = $storage['key'];
-
-        } else {
-            // Запись без content в S3: ключ строим по таблице/refid/hash,
-            // как это делает миграция файлов в S3
-            $s3 = $this->config->s3;
-            if ( ! $s3) {
-                return null;
-            }
-
-            $hash = trim((string)($this->data['hash'] ?? ''));
-            if ($hash === '') {
-                return null;
-            }
-
-            $bucket = $s3->bucket;
-            $key    = "{$table}/{$this->data['refid']}/{$hash}";
-        }
-
         $client = $this->getS3Client();
         if ( ! $client) {
             return null;
         }
 
-        try {
-            $object = $client->getObject([
-                'Bucket' => $bucket,
-                'Key'    => $key . self::S3_THUMB_SUFFIX,
-            ]);
+        if ($storage) {
+            $bucket   = $storage['bucket'];
+            $baseKeys = [$storage['key']];
 
-            return $object['Body']->getContents();
-
-        } catch (S3Exception $e) {
-            // Объекта нет — сгенерируем тамбнейл на лету
-            if ($e->getStatusCode() === 404 ||
-                in_array($e->getAwsErrorCode(), ['NoSuchKey', 'NotFound'], true)
-            ) {
+        } else {
+            // Запись без content в S3: ключ строим по таблице/refid/hash,
+            // как это делает миграция файлов в S3
+            $hash = trim((string)($this->data['hash'] ?? ''));
+            if ($hash === '') {
                 return null;
             }
 
+            $bucket    = $client->getBucket();
+            $newKey    = $client->buildFileKey(
+                $table,
+                $this->data['refid'],
+                $hash,
+                (string)($this->data['filename'] ?? ''),
+                (string)($this->data['type'] ?? ''),
+                $this->getRelatedTimestamp($table, $this->data['refid'])
+            );
+
+            // Новый формат ключа, затем старые варианты для совместимости
+            $baseKeys = [
+                $newKey,
+                "{$table}/{$this->data['refid']}/{$hash}",
+                "{$table}_files/{$this->data['refid']}/{$hash}",
+            ];
+        }
+
+        $thumbKeys = [];
+        foreach ($baseKeys as $baseKey) {
+            // Новый формат: <key>_thumb.<ext>
+            $thumbKeys[] = $client->buildThumbKey($baseKey);
+            // Старый формат: <key>_thumb (без расширения после суффикса)
+            $thumbKeys[] = $baseKey . self::S3_THUMB_SUFFIX;
+        }
+        $thumbKeys = array_values(array_unique($thumbKeys));
+
+        try {
+            foreach ($thumbKeys as $thumbKey) {
+                $thumb = $client->getContent($thumbKey, $bucket);
+
+                if ($thumb !== null) {
+                    return $thumb;
+                }
+            }
+
+            // Объекта нет — сгенерируем тамбнейл на лету
+            return null;
+
+        } catch (\Exception $e) {
             throw new \Exception($e->getMessage());
         }
+    }
+
+
+    /**
+     * Timestamp даты создания объекта связанной таблицы по refid
+     *
+     * @param string $table
+     * @param mixed  $refid
+     * @return int|null
+     */
+    private function getRelatedTimestamp(string $table, $refid): ?int {
+
+        if ($refid === null || $refid === '') {
+            return null;
+        }
+
+        try {
+            $quotedTable = $this->db->quoteIdentifier($table);
+            $quotedId    = $this->db->quoteIdentifier('id');
+            $row = $this->db->fetchRow(
+                "SELECT * FROM {$quotedTable} WHERE {$quotedId} = ? LIMIT 1",
+                $refid
+            );
+
+        } catch (\Exception $e) {
+            return null;
+        }
+
+        if ( ! $row) {
+            return null;
+        }
+
+        $value = null;
+
+        foreach (['date_created', 'date_add'] as $column) {
+            if ( ! empty($row[$column])) {
+                $value = $row[$column];
+                break;
+            }
+        }
+
+        if ( ! $value) {
+            return null;
+        }
+
+        $timestamp = strtotime((string)$value);
+
+        return $timestamp !== false ? $timestamp : null;
     }
 
 
