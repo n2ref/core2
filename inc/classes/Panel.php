@@ -115,7 +115,7 @@ class Panel {
 
     /**
      * @param string $title
-     * @param string $description
+     * @param string|null $description
      * @param string $back_url
      * @return void
      */

@@ -94,6 +94,18 @@ CREATE TABLE IF NOT EXISTS `core_modules` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
+CREATE TABLE IF NOT EXISTS `core_modules_migrations` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `module_id` varchar(60) NOT NULL DEFAULT '',
+  `version` varchar(10) NOT NULL DEFAULT '',
+  `migration` varchar(255) NOT NULL DEFAULT '',
+  `date_created` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `date_modify` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `module_id_migration` (`module_id`, `migration`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
 CREATE TABLE IF NOT EXISTS `core_roles` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
   `name` varchar(255) NOT NULL DEFAULT '',

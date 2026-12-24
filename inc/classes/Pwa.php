@@ -25,7 +25,7 @@ namespace Core2;
  */
 class Pwa
 {
-    private const SERVICE_WORKER_VERSION = '2';
+    private const SERVICE_WORKER_VERSION = '1';
 
     private ?\Laminas\Config\Config $config;
     private ?\Laminas\Config\Config $core_config;
@@ -35,20 +35,7 @@ class Pwa
     /** @var array<string, mixed> */
     private array $settings = [];
 
-    private static $manifest = ['manifest.webmanifest', 'manifest.json'];
-    private static $sw       = ['service-worker.js', 'sw.js', 'service-worker'];
-    private static $offline  = ['offline.html', 'offline'];
-
-    private $route = [];
-
-    public function __construct(array $route = []) {
-        $module = isset($route['module']) ? strtolower((string) $route['module']) : '';
-        $api    = isset($route['api'])    ? strtolower((string) $route['api'])    : '';
-        if ($api !== 'pwa' && !in_array($module, array_merge(self::$manifest, self::$sw, self::$offline))) {
-            return $this;
-        }
-
-        $this->route = $route;
+    public function __construct() {
         $registry = Registry::getInstance();
         $config   = $registry->isRegistered('config') ? $registry->get('config') : null;
         $core_config   = $registry->isRegistered('core_config') ? $registry->get('core_config') : null;
@@ -68,30 +55,32 @@ class Pwa
     /**
      * Отдаёт ответ для PWA маршрутов (manifest, service worker, offline, иконки).
      *
+     * @param array<string, mixed> $route
      * @return string|null null если маршрут не относится к PWA
      */
-    public function dispatch(): ?string {
+    public function dispatch(array $route): ?string {
         if (empty($this->settings['enabled'])) {
             return null;
         }
 
-        $module = isset($this->route['module']) ? strtolower((string) $this->route['module']) : '';
-        $api    = isset($this->route['api'])    ? strtolower((string) $this->route['api'])    : '';
+        $module = isset($route['module']) ? strtolower((string) $route['module']) : '';
+        $api    = isset($route['api'])    ? strtolower((string) $route['api'])    : '';
+        $action = isset($route['action']) ? strtolower((string) $route['action']) : '';
 
-        if (in_array($module, self::$manifest, true)) {
+        if (in_array($module, ['manifest.webmanifest', 'manifest.json'], true)) {
             return $this->manifestResponse();
         }
 
-        if (in_array($module, self::$sw, true)) {
+        if (in_array($module, ['service-worker.js', 'sw.js', 'service-worker'], true)) {
             return $this->serviceWorkerResponse();
         }
 
-        if (in_array($module, self::$offline, true)) {
+        if (in_array($module, ['offline.html', 'offline'], true)) {
             return $this->offlineResponse();
         }
 
         if ($api === 'pwa') {
-            return $this->iconResponse($this->route['action'] ?? '');
+            return $this->iconResponse($action);
         }
 
         return null;

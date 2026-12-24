@@ -14,7 +14,7 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
     /**
      * Примерное время загрузки одного файла в S3 (сек)
      */
-    private const S3_UPLOAD_SECONDS_PER_FILE = 0.2;
+    private const S3_UPLOAD_SECONDS_PER_FILE = 0.1;
 
 
     /**
@@ -176,6 +176,7 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
         $hasContent  = $tableInfo['has_content'];
         $hasThumb    = $tableInfo['has_thumb'];
         $hasStorage  = $tableInfo['has_storage'];
+        $hasType     = $tableInfo['has_type'] ?? false;
 
         $quotedTable = $this->db->quoteIdentifier($table);
         $idCol       = $this->db->quoteIdentifier('id');
@@ -185,6 +186,7 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
         $contentCol  = $this->db->quoteIdentifier('content');
         $thumbCol    = $this->db->quoteIdentifier('thumb');
         $storageCol  = $this->db->quoteIdentifier('storage');
+        $typeCol     = $this->db->quoteIdentifier('type');
 
         $select = "{$idCol}, {$refidCol}, {$filenameCol}, {$hashCol}";
 
@@ -196,6 +198,9 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
         }
         if ($hasThumb) {
             $select .= ", {$thumbCol}";
+        }
+        if ($hasType) {
+            $select .= ", {$typeCol}";
         }
 
         $conditions = [];
@@ -235,14 +240,16 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
             $thumb    = $hasThumb ? $this->readBlobValue($row['thumb'] ?? null) : '';
             $storage  = $hasStorage ? (string)($row['storage'] ?? '') : '';
             $hash     = trim((string)($row['hash'] ?? ''));
+            $type     = $hasType ? (string)($row['type'] ?? '') : '';
             $filename = str_replace(["\r", "\n", "\t"], ' ', (string)($row['filename'] ?? ''));
 
             if ($content === '' && $thumb === '') {
                 continue;
             }
 
-            $storageData = $this->parseStorage($storage);
-            $baseKey     = $storageData['key'] ?? null;
+            $storageData    = $this->parseStorage($storage);
+            $baseKey        = $storageData['key'] ?? null;
+            $keyTimestamp   = null;
 
             if ( ! $baseKey) {
                 $hashForKey = $hash;
@@ -251,7 +258,15 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
                     $hashForKey = md5($content !== '' ? $content : $thumb);
                 }
 
-                $baseKey = "{$table}/{$row['refid']}/{$hashForKey}";
+                $keyTimestamp = $this->getRelatedTimestamp($table, $row['refid']);
+                $baseKey      = $client->buildFileKey(
+                    $this->getRelatedTableName($table),
+                    $row['refid'],
+                    $hashForKey,
+                    $filename,
+                    $type,
+                    $keyTimestamp
+                );
             }
 
             if ($content !== '') {
@@ -315,7 +330,7 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
             }
 
             if ($thumb !== '') {
-                $key = $baseKey . self::S3_THUMB_SUFFIX;
+                $key = $client->buildThumbKey($baseKey);
 
                 try {
                     $this->putObjectWithVerify($client, $bucket, $key, $thumb);
@@ -336,6 +351,16 @@ class DbToS3 extends \Core2\Mod\Admin\MigrateFiles {
                 // сохраняем hash от тамбнейла, чтобы File мог найти ключ в S3
                 if ($content === '' && $hash === '') {
                     $update['hash'] = md5($thumb);
+                }
+
+                // Тамбнейл-онли без даты в связанной таблице: сохраняем ключ в storage,
+                // иначе File не сможет восстановить дату в пути ключа
+                if ($content === '' && $hasStorage && ! $storageData && $keyTimestamp === null) {
+                    $marker = "S3|{$bucket}|{$baseKey}";
+
+                    if (strlen($marker) <= 255) {
+                        $update['storage'] = $marker;
+                    }
                 }
 
                 try {

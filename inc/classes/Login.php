@@ -13,9 +13,10 @@ use Templater3;
  * @property Model\Users              $dataUsers
  * @property Model\UsersProfile       $dataUsersProfile
  * @property \ModWebserviceController $modWebservice
+ * @property \ModAuthController       $modAuth
  * @property \ModWebserviceApi        $apiWebservice
  */
-class Login extends Db {
+class Login extends \Common {
 
     private $system_name = '';
     private $favicon     = [];
@@ -347,8 +348,7 @@ class Login extends Db {
         $authNamespace = new SessionContainer('Auth');
         $authNamespace->accept_answer = true;
 
-        $session_life = (int)$this->getSetting('session_lifetime');
-        if (!$session_life) $session_life = 1800; //столько будет жить сессия на сервере без активности юзера
+        $session_life = $this->getSessionLifetime();
         $authNamespace->setExpirationSeconds($session_life, "accept_answer");
 
         if (session_id() == 'deleted') {
@@ -650,6 +650,19 @@ class Login extends Db {
                 $tpl->theme_style->assign("[LOGIN_BG]", $this->config->system->theme->login_bg);
             }
         }
+
+        $is_show_winter = filter_var($this->config?->system?->theme?->show_winter, FILTER_VALIDATE_BOOLEAN);
+        $theme_winter_init = '';
+        $theme_winter_css  = '';
+        if ($is_show_winter) {
+            $theme_winter_init = '<script>try{if(localStorage.getItem("core2_winter")==="off"){document.documentElement.classList.add("winter-disabled");}}catch(e){}</script>';
+            $winter_css = 'core2/html/' . THEME . '/css/login-winter.css';
+            if (is_file($winter_css)) {
+                $theme_winter_css = '<link rel="stylesheet" type="text/css" href="' . Tool::addSrcHash($winter_css) . '"/>';
+            }
+        }
+        $tpl->assign('<!--theme_winter_init-->', $theme_winter_init);
+        $tpl->assign('<!--theme_winter_css-->', $theme_winter_css);
 
         return (new Pwa())->inject($tpl->render());
     }

@@ -104,6 +104,167 @@ class ClientS3 extends \Common {
 
 
     /**
+     * Формирование ключа нового файла:
+     * <таблица>/<год>/<месяц>/<день>/<refid>_<hash>.<расширение>
+     *
+     * @param string      $table
+     * @param int|string  $refid
+     * @param string      $hash
+     * @param string      $filename
+     * @param string|null $mimeType
+     * @param int|null    $timestamp
+     * @return string
+     */
+    public function buildFileKey(
+        string $table,
+        int|string $refid,
+        string $hash,
+        string $filename,
+        ?string $mimeType = null,
+        ?int $timestamp = null
+    ): string {
+
+        $ext  = $this->extractExtension($filename, $mimeType);
+        $date = date('Y/m/d', $timestamp ?? time());
+
+        return "{$table}/{$date}/{$refid}_{$hash}" . ($ext !== '' ? ".{$ext}" : '');
+    }
+
+
+    /**
+     * Формирование ключа thumb для ключа файла:
+     * <таблица>/<год>/<месяц>/<день>/<refid>_<hash>_thumb.<расширение>
+     *
+     * @param string $fileKey
+     * @return string
+     */
+    public function buildThumbKey(string $fileKey): string {
+
+        $ext = pathinfo($fileKey, PATHINFO_EXTENSION);
+
+        if ($ext === '') {
+            return $fileKey . '_thumb';
+        }
+
+        $suffix = '.' . $ext;
+        $base   = str_ends_with($fileKey, $suffix)
+            ? substr($fileKey, 0, -strlen($suffix))
+            : $fileKey;
+
+        return "{$base}_thumb.{$ext}";
+    }
+
+
+    /**
+     * Извлечение расширения файла из имени, с fallback по MIME-типу
+     *
+     * @param string      $filename
+     * @param string|null $mimeType
+     * @return string
+     */
+    private function extractExtension(string $filename, ?string $mimeType = null): string {
+
+        $ext = strtolower((string)pathinfo($filename, PATHINFO_EXTENSION));
+        $ext = (string)preg_replace('/[^a-z0-9]+/', '', $ext);
+
+        if ($ext !== '') {
+            return $ext;
+        }
+
+        $mimeMap = [
+            // Изображения
+            'image/jpeg'                                                              => 'jpg',
+            'image/pjpeg'                                                             => 'jpg',
+            'image/png'                                                               => 'png',
+            'image/gif'                                                               => 'gif',
+            'image/webp'                                                              => 'webp',
+            'image/bmp'                                                               => 'bmp',
+            'image/svg+xml'                                                           => 'svg',
+            'image/tiff'                                                              => 'tiff',
+            'image/heic'                                                              => 'heic',
+            'image/avif'                                                              => 'avif',
+            'image/x-icon'                                                            => 'ico',
+            'image/vnd.microsoft.icon'                                                => 'ico',
+
+            // PDF
+            'application/pdf'                                                         => 'pdf',
+
+            // Microsoft Office
+            'application/msword'                                                      => 'doc',
+            'application/vnd.ms-word.document.macroEnabled.12'                        => 'docm',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.template' => 'dotx',
+            'application/vnd.ms-word.template.macroEnabled.12'                        => 'dotm',
+            'application/vnd.ms-excel'                                                => 'xls',
+            'application/vnd.ms-excel.sheet.macroEnabled.12'                          => 'xlsm',
+            'application/vnd.ms-excel.template.macroEnabled.12'                       => 'xltm',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'       => 'xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.template'    => 'xltx',
+            'application/vnd.ms-powerpoint'                                           => 'ppt',
+            'application/vnd.ms-powerpoint.presentation.macroEnabled.12'              => 'pptm',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
+            'application/vnd.openxmlformats-officedocument.presentationml.slideshow'  => 'ppsx',
+            'application/vnd.openxmlformats-officedocument.presentationml.template'   => 'potx',
+            'application/vnd.ms-outlook'                                              => 'msg',
+
+            // OpenDocument
+            'application/vnd.oasis.opendocument.text'                                 => 'odt',
+            'application/vnd.oasis.opendocument.text-template'                        => 'ott',
+            'application/vnd.oasis.opendocument.spreadsheet'                          => 'ods',
+            'application/vnd.oasis.opendocument.spreadsheet-template'                 => 'ots',
+            'application/vnd.oasis.opendocument.presentation'                         => 'odp',
+            'application/vnd.oasis.opendocument.presentation-template'                => 'otp',
+            'application/vnd.oasis.opendocument.graphics'                             => 'odg',
+            'application/vnd.oasis.opendocument.formula'                              => 'odf',
+
+            // Текст и разметка
+            'text/plain'                                                              => 'txt',
+            'text/csv'                                                                => 'csv',
+            'application/csv'                                                         => 'csv',
+            'text/rtf'                                                                => 'rtf',
+            'application/rtf'                                                         => 'rtf',
+            'text/html'                                                               => 'html',
+            'application/xhtml+xml'                                                   => 'xhtml',
+            'text/xml'                                                                => 'xml',
+            'application/xml'                                                         => 'xml',
+            'application/json'                                                        => 'json',
+            'message/rfc822'                                                          => 'eml',
+
+            // Архивы
+            'application/zip'                                                         => 'zip',
+            'application/x-zip-compressed'                                            => 'zip',
+            'application/x-rar-compressed'                                            => 'rar',
+            'application/vnd.rar'                                                     => 'rar',
+            'application/x-7z-compressed'                                             => '7z',
+            'application/gzip'                                                        => 'gz',
+            'application/x-tar'                                                       => 'tar',
+
+            // Аудио и видео
+            'audio/mpeg'                                                              => 'mp3',
+            'audio/mp4'                                                               => 'm4a',
+            'audio/ogg'                                                               => 'ogg',
+            'audio/wav'                                                               => 'wav',
+            'audio/x-wav'                                                             => 'wav',
+            'audio/webm'                                                              => 'webm',
+            'video/mp4'                                                               => 'mp4',
+            'video/webm'                                                              => 'webm',
+            'video/ogg'                                                               => 'ogv',
+            'video/quicktime'                                                         => 'mov',
+            'video/x-msvideo'                                                         => 'avi',
+            'video/x-matroska'                                                        => 'mkv',
+        ];
+
+        if ( ! $mimeType) {
+            return '';
+        }
+
+        $mimeType = strtolower(trim(explode(';', $mimeType)[0]));
+
+        return $mimeMap[$mimeType] ?? '';
+    }
+
+
+    /**
      * Проверка наличия бакета
      *
      * При ответе 403 метод возвращает true: бакет, скорее всего, существует,

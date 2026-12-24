@@ -15,7 +15,7 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
     /**
      * Примерное время скачивания одного файла из S3 (сек)
      */
-    private const S3_DOWNLOAD_SECONDS_PER_FILE = 0.2;
+    private const S3_DOWNLOAD_SECONDS_PER_FILE = 0.1;
 
     /**
      * Количество файлов, которых нет в S3
@@ -324,20 +324,51 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
                 if ( ! $hasType || strpos($type, 'image/') === 0) {
                     if ($storageData) {
                         $s3Bucket = $storageData['bucket'];
-                        $s3Key    = $storageData['key'] . self::S3_THUMB_SUFFIX;
+                        $baseKeys = [$storageData['key']];
 
                     } else {
-                        $s3Bucket = $bucket;
-                        $s3Key    = "{$table}/{$row['refid']}/{$hash}" . self::S3_THUMB_SUFFIX;
+                        $s3Bucket      = $bucket;
+                        $relatedTable  = $this->getRelatedTableName($table);
+                        $newBaseKey    = $client->buildFileKey(
+                            $relatedTable,
+                            $row['refid'],
+                            $hash,
+                            $filename,
+                            $type,
+                            $this->getRelatedTimestamp($table, $row['refid'])
+                        );
+
+                        // Новый формат ключа, затем старые варианты для совместимости
+                        $baseKeys = [
+                            $newBaseKey,
+                            "{$table}/{$row['refid']}/{$hash}",
+                            "{$relatedTable}/{$row['refid']}/{$hash}",
+                        ];
                     }
 
+                    $thumbKeys = [];
+                    foreach ($baseKeys as $baseKey) {
+                        $thumbKeys[] = $client->buildThumbKey($baseKey);
+                        $thumbKeys[] = $baseKey . self::S3_THUMB_SUFFIX;
+                    }
+                    $thumbKeys = array_values(array_unique($thumbKeys));
+
                     $thumbBody = null;
+                    $s3Key     = null;
 
                     try {
-                        $thumbBody = $this->getObjectBody($client, $s3Bucket, $s3Key);
+                        foreach ($thumbKeys as $thumbKey) {
+                            $body = $this->getObjectBody($client, $s3Bucket, $thumbKey);
+
+                            if ($body !== null) {
+                                $thumbBody = $body;
+                                $s3Key     = $thumbKey;
+                                break;
+                            }
+                        }
 
                     } catch (\Exception $e) {
-                        $error_message = "Ошибка переноса {$table} / {$filename} / thumb (s3://{$s3Bucket}/{$s3Key}): " . $e->getMessage();
+                        $error_message = "Ошибка переноса {$table} / {$filename} / thumb (s3://{$s3Bucket}/" . implode(', ', $thumbKeys) . "): " . $e->getMessage();
 
                         if ($is_force) {
                             echo "{$error_message}\n";
@@ -346,7 +377,7 @@ class S3ToDb extends \Core2\Mod\Admin\MigrateFiles {
                         }
                     }
 
-                    if ($thumbBody !== null) {
+                    if ($thumbBody !== null && $s3Key !== null) {
                         $update['thumb'] = $thumbBody;
                         $echo[] = "{$table}\t{$filename}\tthumb\ts3://{$s3Bucket}/{$s3Key}";
                         $deleteObjects[] = ['bucket' => $s3Bucket, 'key' => $s3Key];

@@ -37,7 +37,6 @@ class Request {
         if (!$request) {
             $request = ServerRequest::fromGlobals();
         }
-
         $this->request = $request;
         $this->query   = $_SERVER['QUERY_STRING'] ?? '';
         $this->method  = strtolower($_SERVER['REQUEST_METHOD'] ?? '');
@@ -161,7 +160,7 @@ class Request {
      * @return string|array
      * @throws \Exception
      */
-    public function getBody(string $format = null): string|array {
+    public function getBody(?string $format = null): string|array {
 
         $request_raw = file_get_contents('php://input', 'r');
 

@@ -45,18 +45,7 @@ class Users extends \Common {
 
         $authNamespace = new SessionContainer('Auth');
         $authNamespace->accept_answer = true;
-
-        $session_life = $this->db->fetchOne("
-            SELECT value 
-            FROM core_settings 
-            WHERE visible = 'Y' 
-              AND code = 'session_lifetime' 
-            LIMIT 1
-        ");
-
-        if ($session_life) {
-            $authNamespace->setExpirationSeconds($session_life, "accept_answer");
-        }
+        $authNamespace->setExpirationSeconds($this->getSessionLifetime(), "accept_answer");
 
         if (session_id() == 'deleted') {
             throw new \Exception($this->_("Ошибка сохранения сессии. Проверьте настройки системного времени."));

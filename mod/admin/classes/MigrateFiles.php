@@ -28,6 +28,17 @@ abstract class MigrateFiles extends \Common {
      */
     protected int $fileNumber = 0;
 
+    /**
+     * Активная схема БД
+     */
+    protected ?string $schema = null;
+
+    /**
+     * Кэш колонок таблиц
+     * @var array<string, array<int, string>>
+     */
+    private array $tableColumnsCache = [];
+
 
     /**
      * Подсчёт файлов и вывод примерного времени переноса
@@ -53,21 +64,7 @@ abstract class MigrateFiles extends \Common {
      */
     protected function getFilesTables(): array {
 
-        $adapter = '';
-
-        if ($this->config->database && ! empty($this->config->database->adapter)) {
-            $adapter = (string)$this->config->database->adapter;
-        }
-
-        if (stripos($adapter, 'Pgsql') !== false) {
-            $schema = $this->db->fetchOne("SELECT current_schema()");
-        } else {
-            $schema = $this->db->fetchOne("SELECT DATABASE()");
-        }
-
-        if ( ! $schema) {
-            throw new \Exception("Не удалось определить активную базу данных");
-        }
+        $schema = $this->getSchema();
 
         $tableNames = $this->db->fetchCol(
             "SELECT table_name
@@ -83,14 +80,7 @@ abstract class MigrateFiles extends \Common {
 
         foreach ($tableNames ?: [] as $name) {
 
-            $columns = $this->db->fetchCol(
-                "SELECT column_name AS column_name
-                   FROM information_schema.columns
-                  WHERE table_schema = ?
-                    AND table_name = ?",
-                [$schema, $name]
-            );
-            $columns = array_map('strtolower', $columns ?: []);
+            $columns = $this->getTableColumns($name);
 
             $hasContent = in_array('content', $columns, true);
             $hasThumb   = in_array('thumb', $columns, true);
@@ -116,6 +106,142 @@ abstract class MigrateFiles extends \Common {
         }
 
         return $result;
+    }
+
+
+    /**
+     * Активная схема БД
+     *
+     * @return string
+     * @throws \Exception
+     */
+    protected function getSchema(): string {
+
+        if ($this->schema !== null) {
+            return $this->schema;
+        }
+
+        $adapter = '';
+
+        if ($this->config->database && ! empty($this->config->database->adapter)) {
+            $adapter = (string)$this->config->database->adapter;
+        }
+
+        if (stripos($adapter, 'Pgsql') !== false) {
+            $schema = $this->db->fetchOne("SELECT current_schema()");
+        } else {
+            $schema = $this->db->fetchOne("SELECT DATABASE()");
+        }
+
+        if ( ! $schema) {
+            throw new \Exception("Не удалось определить активную базу данных");
+        }
+
+        $this->schema = (string)$schema;
+
+        return $this->schema;
+    }
+
+
+    /**
+     * Колонки таблицы (в нижнем регистре)
+     *
+     * @param string $table
+     * @return array<int, string>
+     * @throws \Exception
+     */
+    protected function getTableColumns(string $table): array {
+
+        $cacheKey = strtolower($table);
+
+        if ( ! isset($this->tableColumnsCache[$cacheKey])) {
+            $columns = $this->db->fetchCol(
+                "SELECT column_name AS column_name
+                   FROM information_schema.columns
+                  WHERE table_schema = ?
+                    AND table_name = ?",
+                [$this->getSchema(), $table]
+            );
+
+            $this->tableColumnsCache[$cacheKey] = array_map('strtolower', $columns ?: []);
+        }
+
+        return $this->tableColumnsCache[$cacheKey];
+    }
+
+
+    /**
+     * Имя связанной таблицы для таблицы *_files
+     *
+     * @param string $filesTable
+     * @return string
+     */
+    protected function getRelatedTableName(string $filesTable): string {
+
+        return str_ends_with($filesTable, '_files')
+            ? substr($filesTable, 0, -strlen('_files'))
+            : $filesTable;
+    }
+
+
+    /**
+     * Timestamp даты создания объекта связанной таблицы по refid
+     *
+     * @param string $filesTable
+     * @param mixed  $refid
+     * @return int|null
+     * @throws \Exception
+     */
+    protected function getRelatedTimestamp(string $filesTable, $refid): ?int {
+
+        if ($refid === null || $refid === '') {
+            return null;
+        }
+
+        $relatedTable = $this->getRelatedTableName($filesTable);
+        $columns      = $this->getTableColumns($relatedTable);
+        $dateColumns  = array_values(array_intersect(['date_created', 'date_add'], $columns));
+
+        if (empty($dateColumns)) {
+            return null;
+        }
+
+        $quotedTable = $this->db->quoteIdentifier($relatedTable);
+        $quotedId    = $this->db->quoteIdentifier('id');
+        $select      = [];
+
+        foreach ($dateColumns as $dateColumn) {
+            $select[] = $this->db->quoteIdentifier($dateColumn);
+        }
+
+        $row = $this->db->fetchRow(
+            "SELECT " . implode(', ', $select) . "
+               FROM {$quotedTable}
+              WHERE {$quotedId} = ?
+              LIMIT 1",
+            $refid
+        );
+
+        if ( ! $row) {
+            return null;
+        }
+
+        $value = null;
+
+        foreach ($dateColumns as $dateColumn) {
+            if ( ! empty($row[$dateColumn])) {
+                $value = $row[$dateColumn];
+                break;
+            }
+        }
+
+        if ( ! $value) {
+            return null;
+        }
+
+        $timestamp = strtotime((string)$value);
+
+        return $timestamp !== false ? $timestamp : null;
     }
 
 
@@ -160,8 +286,37 @@ abstract class MigrateFiles extends \Common {
 
         return [
             'bucket' => $s[1],
-            'key'    => $key,
+            'key'    => $this->normalizeStorageKey($key),
         ];
+    }
+
+
+    /**
+     * Приведение старого ключа storage, указывающего на thumb,
+     * к ключу content:
+     * - <key>_thumb -> <key>
+     * - <key>_thumb.<ext> -> <key>.<ext>
+     *
+     * @param string $key
+     * @return string
+     */
+    protected function normalizeStorageKey(string $key): string {
+
+        if (str_ends_with($key, self::S3_THUMB_SUFFIX)) {
+            return substr($key, 0, -strlen(self::S3_THUMB_SUFFIX));
+        }
+
+        $ext = pathinfo($key, PATHINFO_EXTENSION);
+
+        if ($ext !== '') {
+            $suffix = self::S3_THUMB_SUFFIX . '.' . $ext;
+
+            if (str_ends_with($key, $suffix)) {
+                return substr($key, 0, -strlen($suffix)) . '.' . $ext;
+            }
+        }
+
+        return $key;
     }
 
 

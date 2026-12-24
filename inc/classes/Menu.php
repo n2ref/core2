@@ -308,6 +308,25 @@ class Menu extends Acl {
         }
         $tpl->assign("<!--system_css-->", $system_css);
 
+        $is_show_winter = filter_var($this->config?->system?->theme?->show_winter, FILTER_VALIDATE_BOOLEAN);
+        $theme_winter_init = '';
+        $theme_winter_css = '';
+        $theme_winter_js  = '';
+        if ($is_show_winter) {
+            $theme_winter_init = '<script>try{if(localStorage.getItem("core2_winter")==="off"){document.documentElement.classList.add("winter-disabled");}}catch(e){}</script>';
+            $winter_css = 'core2/html/' . THEME . '/css/winter.css';
+            if (is_file($winter_css)) {
+                $theme_winter_css = '<link rel="stylesheet" type="text/css" href="' . Tool::addSrcHash($winter_css) . '"/>';
+            }
+            $winter_js = 'core2/html/' . THEME . '/js/winter.js';
+            if (is_file($winter_js)) {
+                $theme_winter_js = '<script type="text/javascript" src="' . Tool::addSrcHash($winter_js) . '"></script>';
+            }
+        }
+        $tpl->assign('<!--theme_winter_init-->', $theme_winter_init);
+        $tpl->assign('<!--theme_winter_css-->', $theme_winter_css);
+        $tpl->assign('<!--theme_winter_js-->', $theme_winter_js);
+
         return (new Pwa())->inject($tpl->render());
     }
 
